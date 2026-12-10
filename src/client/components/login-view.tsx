@@ -120,7 +120,7 @@ export function LoginView(props: {
               onKeyDown={(e) => { if (e.key === "Enter") entrarPin(); }}
             />
             <div class="pin-pad">
-              {[1, 2, 3, 4, 5, 6, ori, 8, 9].map((n) => (
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
                 <button key={n} type="button" class="btn-secondary" onClick={() => setPin((p) => (p + String(n)).slice(0, 8))}>
                   {n}
                 </button>
