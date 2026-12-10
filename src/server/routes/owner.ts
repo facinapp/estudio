@@ -302,7 +302,7 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
 
 ownerRoutes.route("/api/owner/alunos", crud("alunos", ["name", "email", "phone", "nao_receber_whatsapp", "assinante", "assinatura_desde"], ["name", "phone"], { email: "", nao_receber_whatsapp: 0, assinante: 0, assinatura_desde: "" }));
 ownerRoutes.route("/api/owner/professores", crud("professores", ["name", "email", "title", "color", "comissao_percent"], ["name"], { email: "", title: "", color: "#12663D", comissao_percent: 0 }));
-ownerRoutes.route("/api/owner/aulas", crud("aulas", ["name", "description", "duration", "price", "capacidade", "color", "category"], ["name"], { description: "", color: "#12663D", category: "aula" }));
+ownerRoutes.route("/api/owner/aulas", crud("aulas", ["name", "description", "duration", "price", "capacidade", "color", "category", "ativo"], ["name"], { description: "", color: "#12663D", category: "aula", ativo: 1 }));
 ownerRoutes.route("/api/owner/produtos", crud("produtos", ["name", "brand", "category", "price", "cost", "stock"], ["name"], { brand: "", category: "", price: 0, cost: 0, stock: 0 }));
 ownerRoutes.route("/api/owner/pacotes", crud("pacotes", ["nome", "aulas_inclusas", "preco", "validade_dias", "ativo"], ["nome"], { preco: 0, validade_dias: 30, ativo: 1 }));
 

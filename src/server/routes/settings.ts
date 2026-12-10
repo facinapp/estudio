@@ -66,6 +66,9 @@ settingsRoutes.put("/api/settings", async (c) => {
   }
   if (typeof body.assinatura_ativo === "boolean") next.assinatura_ativo = body.assinatura_ativo;
   await saveSettings(tenant, next);
+  if (typeof body.nome === "string" && next.nome) {
+    await run("UPDATE tenants SET nome = ? WHERE tenant_id = ?", [next.nome, tenant]).catch(() => null);
+  }
   return c.json({ ok: true, settings: next });
 });
 

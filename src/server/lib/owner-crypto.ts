@@ -73,6 +73,20 @@ export async function signOwnerToken(secret: string, tenant: string, expiresInSe
   return `${header}.${payload}.${signature}`;
 }
 
+/** Decodifica o payload do JWT do dono sem verificar a assinatura. */
+export function parseOwnerTokenPayload(token: string): { tenant?: string; email?: string; exp?: number } | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const data = JSON.parse(new TextDecoder().decode(base64urlDecode(parts[1]))) as {
+      tenant?: string; email?: string; exp?: number;
+    };
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function verifyOwnerToken(token: string, secret: string, tenant: string): Promise<boolean> {
   const parts = token.split(".");
   if (parts.length !== 3) return false;

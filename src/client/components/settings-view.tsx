@@ -1,6 +1,6 @@
-/** Configurações do estúdio — horários, antecedência, lembretes, sinal e assinatura. */
+/** Configurações do estúdio — nome, slug, horários, lembretes, sinal. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, getTenant, setToken, getToken } from "../api";
 
 interface DiaHorario {
   aberto: boolean;
@@ -30,32 +30,70 @@ const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sáb
 
 export function SettingsView() {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [slug, setSlug] = useState(getTenant() ?? "");
+  const [slugEdit, setSlugEdit] = useState(getTenant() ?? "");
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
-  const [carregando, setCarregando] = useState(false);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
 
-  useEffect(() => {
-    api<Settings>("GET", "/api/settings")
-      .then(setSettings)
-      .catch((e) => setErro(e.message));
-  }, []);
-
-  async function salvar() {
-    if (!settings) return;
+  async function carregar() {
     setErro("");
     setOk("");
     setCarregando(true);
+    setSettings(null);
     try {
-      await api("PUT", "/api/settings", settings);
-      setOk("Configurações salvas.");
+      const data = await api<Settings>("GET", "/api/settings", undefined, { timeoutMs: 8_000 });
+      setSettings(data);
+      const atual = getTenant() ?? "";
+      setSlug(atual);
+      setSlugEdit(atual);
     } catch (e) {
-      setErro((e as Error).message);
+      setErro((e as Error).message || "Não foi possível carregar os ajustes.");
     } finally {
       setCarregando(false);
     }
   }
 
-  if (!settings) return <p style={{ color: "#57534C" }}>Carregando...</p>;
+  useEffect(() => { carregar(); }, []);
+
+  async function salvar() {
+    if (!settings) return;
+    setErro("");
+    setOk("");
+    setSalvando(true);
+    try {
+      await api("PUT", "/api/settings", settings, { timeoutMs: 8_000 });
+      if (slugEdit && slugEdit !== slug) {
+        const r = await api<{ tenant: string; token?: string }>("POST", "/api/auth/slug", { slug: slugEdit }, { timeoutMs: 8_000 });
+        setToken(r.token || getToken(), r.tenant);
+        setSlug(r.tenant);
+        setSlugEdit(r.tenant);
+      }
+      setOk("Configurações salvas.");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  if (carregando) {
+    return <p style={{ color: "#57534C" }}>Carregando ajustes...</p>;
+  }
+
+  if (!settings) {
+    return (
+      <div>
+        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+          {erro || "Não foi possível abrir os ajustes."}
+        </p>
+        <button class="btn-primary" style={{ marginTop: 16 }} onClick={carregar}>
+          Tentar de novo
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -65,6 +103,18 @@ export function SettingsView() {
       <h3 style={{ fontSize: 18, margin: "8px 0 12px" }}>O estúdio</h3>
       <label class="label" htmlFor="cfg-nome">Nome do estúdio</label>
       <input id="cfg-nome" class="field" value={settings.nome} onInput={(e) => setSettings({ ...settings, nome: (e.target as HTMLInputElement).value })} />
+      <div style={{ marginTop: 12 }}>
+        <label class="label" htmlFor="cfg-slug">Endereço público (slug)</label>
+        <input
+          id="cfg-slug"
+          class="field"
+          value={slugEdit}
+          onInput={(e) => setSlugEdit((e.target as HTMLInputElement).value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))}
+        />
+        <p style={{ margin: "6px 0 0", color: "#57534C", fontSize: 13 }}>
+          Link: /p/{slugEdit || "seu-estudio"} · /agendar?tenant={slugEdit || "seu-estudio"}
+        </p>
+      </div>
       <div style={{ marginTop: 12 }}>
         <label class="label" htmlFor="cfg-wa">WhatsApp do estúdio</label>
         <input id="cfg-wa" class="field" inputMode="tel" placeholder="(00) 00000-0000" value={settings.whatsapp} onInput={(e) => setSettings({ ...settings, whatsapp: (e.target as HTMLInputElement).value })} />
@@ -213,8 +263,8 @@ export function SettingsView() {
         </div>
       </div>
 
-      <button class="btn-primary" style={{ marginTop: 24 }} disabled={carregando} onClick={salvar}>
-        {carregando ? "Salvando..." : "Salvar configurações"}
+      <button class="btn-primary" style={{ marginTop: 24 }} disabled={salvando} onClick={salvar}>
+        {salvando ? "Salvando..." : "Salvar configurações"}
       </button>
     </div>
   );

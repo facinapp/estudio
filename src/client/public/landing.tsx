@@ -7,41 +7,61 @@ function formatBRL(value: number): string {
 }
 
 export function Landing() {
-  const [nome, setNome] = useState("Estúdio Piloto");
+  const params = new URLSearchParams(window.location.search);
+  const tenantParam = params.get("tenant") ?? "";
+  const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
+  const agendarHref = tenantParam ? `/agendar?tenant=${encodeURIComponent(tenantParam)}` : "/agendar";
+
+  const [nome, setNome] = useState("");
   const [aulas, setAulas] = useState<Aula[]>([]);
   const [professores, setProfessores] = useState<Professor[]>([]);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
-    api<{ nome: string }> ("GET", "/api/public/loja")
-      .then((d) => setNome(d.nome || "Estúdio Piloto"))
-      .catch(() => {});
-    api<{ aulas: Aula[] }>("GET", "/api/public/aulas")
-      .then((d) => setAulas(d.aulas))
-      .catch((e) => setErro(e.message));
-    api<{ professores: Professor[] }>("GET", "/api/public/professores")
-      .then((d) => setProfessores(d.professores))
-      .catch(() => {});
-  }, []);
+  async function carregar() {
+    setErro("");
+    setCarregando(true);
+    try {
+      const loja = await api<{ nome: string }>("GET", `/api/public/loja${qs}`, undefined, { timeoutMs: 8_000 });
+      setNome(loja.nome || "");
+      const a = await api<{ aulas: Aula[] }>("GET", `/api/public/aulas${qs}`, undefined, { timeoutMs: 8_000 });
+      setAulas(a.aulas);
+      const p = await api<{ professores: Professor[] }>("GET", `/api/public/professores${qs}`, undefined, { timeoutMs: 8_000 });
+      setProfessores(p.professores);
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, []);
 
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
       <header style={{ padding: "24px 0 8px" }}>
         <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D", letterSpacing: "-0.02em" }}>facin</p>
-        <h1 style={{ margin: "12px 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>Agende sua aula</h1>
+        <h1 style={{ margin: "12px 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>
+          {nome || (carregando ? "Carregando..." : "Estúdio")}
+        </h1>
         <p style={{ margin: 0, color: "#4A4640", fontSize: 17 }}>
           Escolha a aula, o professor e o horário. Sem aplicativo, sem cadastro.
         </p>
       </header>
 
-      <a href="/agendar" class="btn-primary" style={{ textDecoration: "none", margin: "20px 0" }}>
+      <a href={agendarHref} class="btn-primary" style={{ textDecoration: "none", margin: "20px 0" }}>
         Agendar uma aula
       </a>
 
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {erro && (
+        <div>
+          <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>
+          <button class="btn-secondary" style={{ marginTop: 12 }} onClick={carregar}>Tentar de novo</button>
+        </div>
+      )}
 
       <h2 style={{ fontSize: 20, margin: "28px 0 12px" }}>Aulas</h2>
-      {aulas.length === 0 && <p style={{ color: "#57534C" }}>Nenhuma aula cadastrada ainda.</p>}
+      {!carregando && aulas.length === 0 && !erro && <p style={{ color: "#57534C" }}>Nenhuma aula cadastrada ainda.</p>}
       {aulas.map((aula) => (
         <div key={aula.id} class="card" style={{ marginBottom: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
@@ -60,6 +80,7 @@ export function Landing() {
       ))}
 
       <h2 style={{ fontSize: 20, margin: "28px 0 12px" }}>Professores</h2>
+      {!carregando && professores.length === 0 && !erro && <p style={{ color: "#57534C" }}>Nenhum professor cadastrado ainda.</p>}
       {professores.map((prof) => (
         <div key={prof.id} class="card" style={{ marginBottom: 12 }}>
           <p style={{ margin: 0, fontWeight: 600 }}>{prof.name}</p>

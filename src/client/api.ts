@@ -27,20 +27,35 @@ export function getTenant(): string | null {
   }
 }
 
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T>(method: string, path: string, body?: unknown, opts?: { timeoutMs?: number }): Promise<T> {
   const token = getToken();
+  const tenant = getTenant();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Erro ${res.status}`);
+  if (tenant) headers["x-facin-tenant"] = tenant;
+  const timeoutMs = opts?.timeoutMs ?? 12_000;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || `Erro ${res.status}`);
+    }
+    return data as T;
+  } catch (e) {
+    if ((e as Error).name === "AbortError") {
+      throw new Error("A requisição demorou demais. Tente de novo.");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
-  return data as T;
 }
 
 export interface Aula {
@@ -52,6 +67,7 @@ export interface Aula {
   capacidade: number;
   color: string;
   category: string;
+  ativo?: number;
 }
 
 export interface Professor {

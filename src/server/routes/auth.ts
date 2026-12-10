@@ -15,37 +15,25 @@
  *   - POST /api/auth/slug: troca o slug do tenant (único, sem quebrar
  *     os agendamentos antigos, que seguem o tenant_id interno).
  *
- * O token é um JWT HMAC com o segredo do tenant (owner_auth) ou, para
- * tenants sem PIN, um segredo derivado do e-mail — o login por conta
- * nunca depende do PIN do painel.
+ * O token é SEMPRE um JWT HMAC assinado com o jwt_secret da linha
+ * owner_auth do tenant. Cadastro e login criam essa linha (pin_hash
+ * vazio) quando ela ainda não existe. Não há segredo derivado do e-mail.
  */
 import { Hono } from "hono";
 import { get, run } from "../db.ts";
 import { tenantId, slugifyTenant, isValidTenantSlug } from "../lib/tenancy.ts";
 import { verifyAccessRequest } from "../lib/access.ts";
 import { signOwnerToken, hashPin, verifyPin } from "../lib/owner-crypto.ts";
+import { ensureOwnerAuthRow } from "../lib/auth.ts";
 import { seedTenant } from "../seed.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, saveSettings, defaultSettings } from "../lib/settings.ts";
 
 export const authRoutes = new Hono();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-async function tenantSecret(tenant: string): Promise<string> {
-  const row = await get<{ jwt_secret: string }>(
-    "SELECT jwt_secret FROM owner_auth WHERE tenant_id = ?", [tenant],
-  ).catch(() => null);
-  if (row?.jwt_secret) return row.jwt_secret;
-  const secret = crypto.randomUUID() + crypto.randomUUID();
-  await run(
-    "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, '', ?)",
-    [tenant, secret],
-  );
-  return secret;
-}
-
-async function issueToken(tenant: string, email: string): Promise<string> {
-  const secret = await tenantSecret(tenant);
+async function issueToken(tenant: string, _email?: string): Promise<string> {
+  const secret = await ensureOwnerAuthRow(tenant);
   return signOwnerToken(secret, tenant, 24 * 60 * 60);
 }
 
@@ -77,6 +65,7 @@ async function findOrCreateTenantForEmail(
         "UPDATE tenant_contas SET google_sub = ? WHERE email = ?", [googleSub, email],
       );
     }
+    await ensureOwnerAuthRow(existing.tenant_id);
     return { tenant: existing.tenant_id, created: false };
   }
   let slug = slugifyTenant(nomeEstudio) || slugifyTenant(email.split("@")[0]);
@@ -91,7 +80,11 @@ async function findOrCreateTenantForEmail(
     "INSERT INTO tenant_contas (tenant_id, email, nome, senha_hash, google_sub) VALUES (?, ?, ?, '', ?)",
     [candidate, email, nomeEstudio, googleSub ?? ""],
   );
-  await seedTenant(candidate);
+  await ensureOwnerAuthRow(candidate);
+  await seedTenant(candidate, nomeEstudio);
+  const settings = defaultSettings();
+  settings.nome = nomeEstudio;
+  await saveSettings(candidate, settings);
   return { tenant: candidate, created: true };
 }
 
@@ -182,6 +175,7 @@ authRoutes.post("/api/auth/slug", async (c) => {
   const body = await c.req.json().catch(() => null) as { slug?: string } | null;
   const slug = String(body?.slug ?? "").trim().toLowerCase();
   if (!isValidTenantSlug(slug)) return c.json({ error: "Slug inválido. Use letras minúsculas, números e hífen." }, 400);
+  if (slug === tenant) return c.json({ ok: true, tenant: slug, token: await issueToken(slug) });
   const taken = await get<{ tenant_id: string }>(
     "SELECT tenant_id FROM tenants WHERE tenant_id = ?", [slug],
   ).catch(() => null);
@@ -191,7 +185,8 @@ authRoutes.post("/api/auth/slug", async (c) => {
   for (const table of ["professores", "folgas_professor", "aulas", "alunos", "produtos", "pacotes", "pacotes_alunos", "assinaturas", "assinatura_pagamentos", "agendamentos", "agendamento_produtos", "lembretes_fila", "mensagens_agendadas", "mensagem_envios", "configuracoes", "owner_auth"]) {
     await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]).catch(() => null);
   }
-  return c.json({ ok: true, tenant: slug });
+  const token = await issueToken(slug);
+  return c.json({ ok: true, tenant: slug, token });
 });
 
 authRoutes.get("/api/auth/me", async (c) => {

@@ -313,7 +313,14 @@ function AulasTab() {
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [pacotes, setPacotes] = useState<Pacote[]>([]);
   const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [editandoAula, setEditandoAula] = useState<number | null>(null);
   const [novaAula, setNovaAula] = useState({ name: "", description: "", duration: 60, price: 45, capacidade: 12 });
+  const [formAula, setFormAula] = useState({ name: "", description: "", duration: 60, price: 45, capacidade: 12 });
+  const [novoProf, setNovoProf] = useState({ name: "", title: "", comissao_percent: 0 });
+  const [novoProduto, setNovoProduto] = useState({ name: "", brand: "", category: "", price: 0, cost: 0, stock: 0 });
+  const [novoPacote, setNovoPacote] = useState({ nome: "", aulas_inclusas: 4, preco: 140, validade_dias: 30 });
+  const [salvando, setSalvando] = useState(false);
 
   async function carregar() {
     try {
@@ -334,9 +341,99 @@ function AulasTab() {
 
   async function criarAula() {
     setErro("");
+    setOk("");
+    setSalvando(true);
     try {
-      await api("POST", "/api/owner/aulas", { ...novaAula, color: "#12663D", category: "aula" });
+      await api("POST", "/api/owner/aulas", { ...novaAula, color: "#12663D", category: "aula", ativo: 1 });
       setNovaAula({ name: "", description: "", duration: 60, price: 45, capacidade: 12 });
+      setOk("Aula criada.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível criar a aula.");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function salvarAula(id: number) {
+    setErro("");
+    setOk("");
+    setSalvando(true);
+    try {
+      await api("PUT", `/api/owner/aulas/${id}`, formAula);
+      setEditandoAula(null);
+      setOk("Aula atualizada.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function desativarAula(a: Aula) {
+    setErro("");
+    setOk("");
+    try {
+      await api("PUT", `/api/owner/aulas/${a.id}`, { ativo: a.ativo === 0 ? 1 : 0 });
+      setOk(a.ativo === 0 ? "Aula reativada." : "Aula desativada.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function criarProfessor() {
+    setErro("");
+    setOk("");
+    setSalvando(true);
+    try {
+      await api("POST", "/api/owner/professores", novoProf);
+      setNovoProf({ name: "", title: "", comissao_percent: 0 });
+      setOk("Professor cadastrado.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function criarProduto() {
+    setErro("");
+    setOk("");
+    setSalvando(true);
+    try {
+      await api("POST", "/api/owner/produtos", novoProduto);
+      setNovoProduto({ name: "", brand: "", category: "", price: 0, cost: 0, stock: 0 });
+      setOk("Produto cadastrado.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function criarPacote() {
+    setErro("");
+    setOk("");
+    setSalvando(true);
+    try {
+      await api("POST", "/api/owner/pacotes", { ...novoPacote, ativo: 1 });
+      setNovoPacote({ nome: "", aulas_inclusas: 4, preco: 140, validade_dias: 30 });
+      setOk("Pacote cadastrado.");
+      await carregar();
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function alternarPacote(p: Pacote) {
+    try {
+      await api("PUT", `/api/owner/pacotes/${p.id}`, { ativo: p.ativo ? 0 : 1 });
       await carregar();
     } catch (e) {
       setErro((e as Error).message);
@@ -346,18 +443,66 @@ function AulasTab() {
   return (
     <div>
       <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Aulas e professores</h1>
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
+      {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
 
       <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Aulas</h2>
+      {aulas.length === 0 && <p style={{ color: "#57534C" }}>Nenhuma aula cadastrada.</p>}
       {aulas.map((a) => (
-        <div key={a.id} class="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <p style={{ margin: 0, fontWeight: 600 }}>{a.name}</p>
-            <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(a.price)}</p>
-          </div>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-            {a.duration} min · até {a.capacidade} alunos
-          </p>
+        <div key={a.id} class="card" style={{ marginBottom: 12, opacity: a.ativo === 0 ? 0.65 : 1 }}>
+          {editandoAula === a.id ? (
+            <div>
+              <label class="label">Nome</label>
+              <input class="field" value={formAula.name} onInput={(e) => setFormAula({ ...formAula, name: (e.target as HTMLInputElement).value })} />
+              <div style={{ marginTop: 12 }}>
+                <label class="label">Descrição</label>
+                <input class="field" value={formAula.description} onInput={(e) => setFormAula({ ...formAula, description: (e.target as HTMLInputElement).value })} />
+              </div>
+              <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <label class="label">Duração</label>
+                  <input class="field" type="number" value={formAula.duration} onInput={(e) => setFormAula({ ...formAula, duration: Number((e.target as HTMLInputElement).value) })} />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label class="label">Preço</label>
+                  <input class="field" type="number" value={formAula.price} onInput={(e) => setFormAula({ ...formAula, price: Number((e.target as HTMLInputElement).value) })} />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label class="label">Vagas</label>
+                  <input class="field" type="number" value={formAula.capacidade} onInput={(e) => setFormAula({ ...formAula, capacidade: Number((e.target as HTMLInputElement).value) })} />
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button class="btn-primary" style={{ height: 44 }} disabled={salvando} onClick={() => salvarAula(a.id)}>Salvar</button>
+                <button class="btn-secondary" style={{ height: 44 }} onClick={() => setEditandoAula(null)}>Cancelar</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <p style={{ margin: 0, fontWeight: 600 }}>{a.name}{a.ativo === 0 ? " (inativa)" : ""}</p>
+                <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(a.price)}</p>
+              </div>
+              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
+                {a.duration} min · {formatBRL(a.price)} · até {a.capacidade} alunos
+              </p>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button
+                  class="btn-secondary"
+                  style={{ height: 44, flex: 1 }}
+                  onClick={() => {
+                    setEditandoAula(a.id);
+                    setFormAula({ name: a.name, description: a.description, duration: a.duration, price: a.price, capacidade: a.capacidade });
+                  }}
+                >
+                  Editar
+                </button>
+                <button class="btn-secondary" style={{ height: 44, flex: 1 }} onClick={() => desativarAula(a)}>
+                  {a.ativo === 0 ? "Reativar" : "Desativar"}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       ))}
       <div class="card" style={{ marginTop: 8 }}>
@@ -382,12 +527,13 @@ function AulasTab() {
             <input class="field" type="number" value={novaAula.capacidade} onInput={(e) => setNovaAula({ ...novaAula, capacidade: Number((e.target as HTMLInputElement).value) })} />
           </div>
         </div>
-        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novaAula.name} onClick={criarAula}>
-          Criar aula
+        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novaAula.name || salvando} onClick={criarAula}>
+          {salvando ? "Salvando..." : "Criar aula"}
         </button>
       </div>
 
       <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Professores</h2>
+      {professores.length === 0 && <p style={{ color: "#57534C" }}>Nenhum professor cadastrado.</p>}
       {professores.map((p) => (
         <div key={p.id} class="card" style={{ marginBottom: 12 }}>
           <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
@@ -396,8 +542,25 @@ function AulasTab() {
           </p>
         </div>
       ))}
+      <div class="card" style={{ marginTop: 8 }}>
+        <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Novo professor</p>
+        <label class="label">Nome</label>
+        <input class="field" value={novoProf.name} onInput={(e) => setNovoProf({ ...novoProf, name: (e.target as HTMLInputElement).value })} />
+        <div style={{ marginTop: 12 }}>
+          <label class="label">Especialidade</label>
+          <input class="field" value={novoProf.title} onInput={(e) => setNovoProf({ ...novoProf, title: (e.target as HTMLInputElement).value })} />
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <label class="label">Comissão (%)</label>
+          <input class="field" type="number" value={novoProf.comissao_percent} onInput={(e) => setNovoProf({ ...novoProf, comissao_percent: Number((e.target as HTMLInputElement).value) })} />
+        </div>
+        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novoProf.name || salvando} onClick={criarProfessor}>
+          Cadastrar professor
+        </button>
+      </div>
 
       <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Produtos</h2>
+      {produtos.length === 0 && <p style={{ color: "#57534C" }}>Nenhum produto cadastrado.</p>}
       {produtos.map((p) => (
         <div key={p.id} class="card" style={{ marginBottom: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
@@ -405,23 +568,67 @@ function AulasTab() {
             <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.price)}</p>
           </div>
           <p style={{ margin: "4px 0 0", color: p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
-            Estoque: {p.stock} {p.stock <= 3 ? "· estoque baixo" : ""}
+            Estoque: {p.stock}{p.stock <= 3 ? " · estoque baixo" : ""}
           </p>
         </div>
       ))}
+      <div class="card" style={{ marginTop: 8 }}>
+        <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Novo produto</p>
+        <label class="label">Nome</label>
+        <input class="field" value={novoProduto.name} onInput={(e) => setNovoProduto({ ...novoProduto, name: (e.target as HTMLInputElement).value })} />
+        <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+          <div style={{ flex: 1 }}>
+            <label class="label">Preço (R$)</label>
+            <input class="field" type="number" value={novoProduto.price} onInput={(e) => setNovoProduto({ ...novoProduto, price: Number((e.target as HTMLInputElement).value) })} />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label class="label">Estoque</label>
+            <input class="field" type="number" value={novoProduto.stock} onInput={(e) => setNovoProduto({ ...novoProduto, stock: Number((e.target as HTMLInputElement).value) })} />
+          </div>
+        </div>
+        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novoProduto.name || salvando} onClick={criarProduto}>
+          Cadastrar produto
+        </button>
+      </div>
 
       <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Pacotes de aulas</h2>
+      {pacotes.length === 0 && <p style={{ color: "#57534C" }}>Nenhum pacote cadastrado.</p>}
       {pacotes.map((p) => (
-        <div key={p.id} class="card" style={{ marginBottom: 12 }}>
+        <div key={p.id} class="card" style={{ marginBottom: 12, opacity: p.ativo ? 1 : 0.65 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <p style={{ margin: 0, fontWeight: 600 }}>{p.nome}</p>
+            <p style={{ margin: 0, fontWeight: 600 }}>{p.nome}{p.ativo ? "" : " (inativo)"}</p>
             <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.preco)}</p>
           </div>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
             {p.aulas_inclusas} aulas · válido por {p.validade_dias} dias
           </p>
+          <button class="btn-secondary" style={{ height: 44, marginTop: 12 }} onClick={() => alternarPacote(p)}>
+            {p.ativo ? "Desativar" : "Reativar"}
+          </button>
         </div>
       ))}
+      <div class="card" style={{ marginTop: 8 }}>
+        <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Novo pacote</p>
+        <label class="label">Nome</label>
+        <input class="field" value={novoPacote.nome} onInput={(e) => setNovoPacote({ ...novoPacote, nome: (e.target as HTMLInputElement).value })} />
+        <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+          <div style={{ flex: 1 }}>
+            <label class="label">Aulas</label>
+            <input class="field" type="number" value={novoPacote.aulas_inclusas} onInput={(e) => setNovoPacote({ ...novoPacote, aulas_inclusas: Number((e.target as HTMLInputElement).value) })} />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label class="label">Preço (R$)</label>
+            <input class="field" type="number" value={novoPacote.preco} onInput={(e) => setNovoPacote({ ...novoPacote, preco: Number((e.target as HTMLInputElement).value) })} />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label class="label">Validade (dias)</label>
+            <input class="field" type="number" value={novoPacote.validade_dias} onInput={(e) => setNovoPacote({ ...novoPacote, validade_dias: Number((e.target as HTMLInputElement).value) })} />
+          </div>
+        </div>
+        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novoPacote.nome || salvando} onClick={criarPacote}>
+          Cadastrar pacote
+        </button>
+      </div>
     </div>
   );
 }

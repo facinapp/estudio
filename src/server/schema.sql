@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS aulas (
   capacidade INTEGER NOT NULL DEFAULT 12,
   color TEXT NOT NULL DEFAULT '#12663D',
   category TEXT NOT NULL DEFAULT 'aula',
+  ativo INTEGER NOT NULL DEFAULT 1,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );

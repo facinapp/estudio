@@ -1,6 +1,7 @@
 /** Agenda pública em 3 passos: aula, horário, seus dados. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type Aula, type Professor, type Agendamento } from "../api";
+import { DateInput, parseDateInput, formatDateInput } from "../components/date-input";
 
 function formatBRL(value: number): string {
   return (value ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -15,24 +16,8 @@ function formatPhone(value: string): string {
   return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
 }
 
-function formatDate(value: string): string {
-  const d = value.replace(/\D/g, "").slice(0, 8);
-  if (d.length === 0) return "";
-  if (d.length <= 2) return d;
-  if (d.length <= 4) return `${d.slice(0, 2)}/${d.slice(2)}`;
-  return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`;
-}
-
-function parseDateBR(value: string): string | null {
-  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value.trim());
-  if (!m) return null;
-  return `${m[3]}-${m[2]}-${m[1]}`;
-}
-
-function formatISODateBR(iso: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
-  if (!m) return iso;
-  return `${m[3]}/${m[2]}/${m[1]}`;
+function hojeISO(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 interface Slot {
@@ -47,6 +32,7 @@ export function Agendar() {
   const [passo, setPasso] = useState(1);
   const [aulas, setAulas] = useState<Aula[]>([]);
   const [professores, setProfessores] = useState<Professor[]>([]);
+  const [nomeEstudio, setNomeEstudio] = useState("");
   const [aulaId, setAulaId] = useState(0);
   const [professorId, setProfessorId] = useState(0);
   const [data, setData] = useState("");
@@ -62,8 +48,11 @@ export function Agendar() {
     identifier: string; lista_espera: boolean; credito_origem: string;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
   }>(null);
+  const [meus, setMeus] = useState<Agendamento[]>([]);
+  const [verMeus, setVerMeus] = useState(false);
 
   const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
+  const tenantQS = tenantParam ? `&tenant=${encodeURIComponent(tenantParam)}` : "";
 
   useEffect(() => {
     api<{ aulas: Aula[] }>("GET", `/api/public/aulas${qs}`)
@@ -72,17 +61,22 @@ export function Agendar() {
     api<{ professores: Professor[] }>("GET", `/api/public/professores${qs}`)
       .then((d) => setProfessores(d.professores))
       .catch(() => {});
+    api<{ nome: string }>("GET", `/api/public/loja${qs}`)
+      .then((d) => setNomeEstudio(d.nome || ""))
+      .catch(() => {});
   }, []);
 
   async function buscarHorarios(aula: number, professor: number, dataBR: string) {
-    const iso = parseDateBR(dataBR);
+    const iso = parseDateInput(dataBR);
     if (!iso) return;
     setCarregando(true);
     setErro("");
     try {
       const d = await api<{ horarios: Slot[] }>(
         "GET",
-        `/api/public/disponibilidade?aula_id=${aula}&professor_id=${professor}&data=${iso}${tenantParam ? `&tenant=${encodeURIComponent(tenantParam)}` : ""}`,
+        `/api/public/disponibilidade?aula_id=${aula}&professor_id=${professor}&data=${iso}${tenantQS}`,
+        undefined,
+        { timeoutMs: 8_000 },
       );
       setSlots(d.horarios);
     } catch (e) {
@@ -104,12 +98,13 @@ export function Agendar() {
     setErro("");
     setCarregando(true);
     try {
-      const iso = parseDateBR(data);
+      const iso = parseDateInput(data);
       if (!iso) throw new Error("Data inválida.");
+      const path = `/api/public/agendamentos${qs}`;
       const d = await api<{
         identifier: string; lista_espera: boolean; credito_origem: string;
         total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
-      }>("POST", "/api/public/agendamentos", {
+      }>("POST", path, {
         nome, telefone, aula_id: aulaId, professor_id: professorId,
         data: iso, hora, observacoes, termo_aceito: termo,
       });
@@ -121,8 +116,39 @@ export function Agendar() {
     }
   }
 
+  async function carregarMeus() {
+    setErro("");
+    setCarregando(true);
+    try {
+      const d = await api<{ agendamentos: Agendamento[] }>(
+        "GET",
+        `/api/public/meus-agendamentos?telefone=${encodeURIComponent(telefone)}${tenantQS}`,
+      );
+      setMeus(d.agendamentos);
+      setVerMeus(true);
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function cancelarPublico(identifier: string) {
+    setErro("");
+    try {
+      await api("POST", `/api/public/agendamentos/${encodeURIComponent(identifier)}/cancelar${qs}`, {
+        telefone,
+      });
+      await carregarMeus();
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
   const aula = aulas.find((a) => a.id === aulaId);
   const professor = professores.find((p) => p.id === professorId);
+  const agendarHref = tenantParam ? `/agendar?tenant=${encodeURIComponent(tenantParam)}` : "/agendar";
+  const homeHref = tenantParam ? `/p/${encodeURIComponent(tenantParam)}` : "/";
 
   if (sucesso) {
     return (
@@ -141,7 +167,7 @@ export function Agendar() {
           <p class="font-mono" style={{ margin: "4px 0 0", fontSize: 24, fontWeight: 700 }}>{sucesso.identifier}</p>
           {sucesso.booking && (
             <p style={{ margin: "12px 0 0", color: "#4A4640" }}>
-              {sucesso.booking.aula_name} com {sucesso.booking.professor_name}, {formatISODateBR(sucesso.booking.scheduled_date)} às {sucesso.booking.start_time}
+              {sucesso.booking.aula_name} com {sucesso.booking.professor_name}, {formatDateInput(sucesso.booking.scheduled_date)} às {sucesso.booking.start_time}
             </p>
           )}
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
@@ -168,11 +194,47 @@ export function Agendar() {
             </button>
           </div>
         )}
-        <a href="/agendar" class="btn-primary" style={{ textDecoration: "none", marginTop: 20 }}>
+
+        <div class="card" style={{ marginTop: 16 }}>
+          <p style={{ margin: "0 0 8px", fontWeight: 600 }}>Ver ou cancelar</p>
+          <p style={{ margin: "0 0 12px", color: "#57534C", fontSize: 14 }}>
+            Use o mesmo telefone do agendamento para listar e cancelar.
+          </p>
+          <label class="label" htmlFor="tel-meus">Telefone com DDD</label>
+          <input
+            id="tel-meus"
+            class="field"
+            inputMode="tel"
+            placeholder="(00) 00000-0000"
+            value={telefone}
+            onInput={(e) => setTelefone(formatPhone((e.target as HTMLInputElement).value))}
+          />
+          <button class="btn-secondary" style={{ marginTop: 12 }} disabled={carregando || telefone.length < 14} onClick={carregarMeus}>
+            {carregando ? "Buscando..." : "Ver meus agendamentos"}
+          </button>
+          {verMeus && meus.length === 0 && (
+            <p style={{ marginTop: 12, color: "#57534C" }}>Nenhum agendamento encontrado.</p>
+          )}
+          {meus.map((m) => (
+            <div key={m.id} style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #D4CEC2" }}>
+              <p style={{ margin: 0, fontWeight: 600 }}>{m.identifier} · {m.aula_name}</p>
+              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
+                {formatDateInput(m.scheduled_date)} às {m.start_time} · {m.status}
+              </p>
+              {(m.status === "agendado" || m.status === "confirmado" || m.status === "lista_espera") && (
+                <button class="btn-secondary" style={{ height: 44, marginTop: 8 }} onClick={() => cancelarPublico(m.identifier)}>
+                  Cancelar agendamento
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <a href={agendarHref} class="btn-primary" style={{ textDecoration: "none", marginTop: 20 }}>
           Agendar outra aula
         </a>
         <p style={{ marginTop: 16, textAlign: "center" }}>
-          <a href="/" style={{ color: "#12663D" }}>Voltar para a página do estúdio</a>
+          <a href={homeHref} style={{ color: "#12663D" }}>Voltar para a página do estúdio</a>
         </p>
       </div>
     );
@@ -182,10 +244,11 @@ export function Agendar() {
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
       <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 4px" }}>facin</p>
       <h1 style={{ fontSize: 28, margin: "0 0 4px" }}>Agende sua aula</h1>
+      {nomeEstudio && <p style={{ color: "#4A4640", margin: "0 0 8px", fontWeight: 600 }}>{nomeEstudio}</p>}
       <p style={{ color: "#57534C", margin: "0 0 20px" }}>
-        {passo === 1 && "1 Aula"}
-        {passo === 2 && "2 Horário"}
-        {passo === 3 && "3 Seus dados"}
+        {passo === 1 && "1 · Aula"}
+        {passo === 2 && "2 · Horário"}
+        {passo === 3 && "3 · Seus dados"}
       </p>
 
       {erro && (
@@ -197,6 +260,7 @@ export function Agendar() {
       {passo === 1 && (
         <div>
           <p style={{ color: "#4A4640" }}>Qual aula você quer fazer?</p>
+          {aulas.length === 0 && !erro && <p style={{ color: "#57534C" }}>Nenhuma aula disponível neste estúdio.</p>}
           {aulas.map((a) => (
             <button
               key={a.id}
@@ -254,14 +318,11 @@ export function Agendar() {
 
           <div style={{ marginTop: 16 }}>
             <label class="label" htmlFor="data">Data</label>
-            <input
+            <DateInput
               id="data"
-              class="field"
-              inputMode="numeric"
-              placeholder="DD/MM/AAAA"
               value={data}
-              onInput={(e) => {
-                const v = formatDate((e.target as HTMLInputElement).value);
+              minISO={hojeISO()}
+              onChange={(v) => {
                 setData(v);
                 setHora("");
                 if (v.length === 10) buscarHorarios(aulaId, professorId, v);
@@ -284,7 +345,12 @@ export function Agendar() {
                       background: hora === s.hora ? "#E3F1EA" : "#FAF8F4",
                       fontWeight: 600, fontSize: 15,
                     }}
-                    onClick={() => setHora(s.hora)}
+                    onClick={() => {
+                      setHora(s.hora);
+                      if (professorId === 0 && s.professores[0]) {
+                        /* professor escolhido na confirmação pelo servidor */
+                      }
+                    }}
                   >
                     {s.hora}
                     <span style={{ display: "block", fontSize: 11, fontWeight: 400, color: "#57534C" }}>
@@ -315,7 +381,7 @@ export function Agendar() {
           <div class="card" style={{ marginBottom: 16 }}>
             <p style={{ margin: 0, fontWeight: 600 }}>{aula.name}{professor ? ` com ${professor.name}` : ""}</p>
             <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-              {formatISODateBR(parseDateBR(data) ?? "")} às {hora} · {formatBRL(aula.price)}
+              {formatDateInput(parseDateInput(data) ?? "")} às {hora} · {formatBRL(aula.price)}
             </p>
             <button
               style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, padding: "8px 0 0", cursor: "pointer" }}
@@ -377,7 +443,7 @@ export function Agendar() {
       )}
 
       <p style={{ marginTop: 24, textAlign: "center", color: "#57534C", fontSize: 14 }}>
-        <a href="/" style={{ color: "#12663D" }}>Voltar para a página do estúdio</a>
+        <a href={homeHref} style={{ color: "#12663D" }}>Voltar para a página do estúdio</a>
       </p>
     </div>
   );

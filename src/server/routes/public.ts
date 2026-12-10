@@ -25,11 +25,17 @@ publicRoutes.get("/api/public/loja", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Estúdio Piloto";
+  const tenantRow = await get<{ nome: string; whatsapp: string }>(
+    "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?", [tenant],
+  ).catch(() => null);
+  const nome =
+    (settings.nome && settings.nome.trim()) ||
+    (tenantRow?.nome && tenantRow.nome.trim()) ||
+    (tenant === "default" ? ((c.env?.FACIN_SHOP_NAME as string) || "Estúdio Piloto") : tenant);
   return c.json({
     tenant,
-    nome: settings.nome || shopName,
-    whatsapp: settings.whatsapp,
+    nome,
+    whatsapp: settings.whatsapp || tenantRow?.whatsapp || "",
     endereco: settings.endereco,
     horarios: settings.horarios,
     pix: {
@@ -42,7 +48,7 @@ publicRoutes.get("/api/public/aulas", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const rows = await query(
-    "SELECT id, name, description, duration, price, capacidade, color, category FROM aulas WHERE tenant_id = ? ORDER BY name",
+    "SELECT id, name, description, duration, price, capacidade, color, category, ativo FROM aulas WHERE tenant_id = ? AND COALESCE(ativo, 1) = 1 ORDER BY name",
     [tenant],
   );
   return c.json({ aulas: rows });
@@ -72,6 +78,8 @@ publicRoutes.get("/api/public/pacotes", async (c) => {
  * Horários livres de um dia, para uma aula e um professor.
  * `professor_id=0` = qualquer professor: o slot vale quando algum
  * professor tem vaga. Cada slot traz vagas_restantes e professores livres.
+ *
+ * Performance: 1 query de folgas + 1 query de ocupação do dia (sem N+1).
  */
 publicRoutes.get("/api/public/disponibilidade", async (c) => {
   await ensureSeeded();
@@ -82,7 +90,7 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
   if (!Number.isInteger(aulaId) || aulaId <= 0) return c.json({ error: "Escolha a aula." }, 400);
   if (!isValidDateBR(data)) return c.json({ error: "Data inválida." }, 400);
   const aula = await get<{ id: number; name: string; duration: number; price: number; capacidade: number }>(
-    "SELECT id, name, duration, price, capacidade FROM aulas WHERE id = ? AND tenant_id = ?",
+    "SELECT id, name, duration, price, capacidade FROM aulas WHERE id = ? AND tenant_id = ? AND COALESCE(ativo, 1) = 1",
     [aulaId, tenant],
   );
   if (!aula) return c.json({ error: "Aula não encontrada." }, 404);
@@ -97,23 +105,47 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
         "SELECT id, name FROM professores WHERE tenant_id = ? ORDER BY name", [tenant],
       );
   if (professores.length === 0) return c.json({ error: "Professor não encontrado." }, 404);
+
+  const weekday = new Date(
+    Number(data.slice(0, 4)), Number(data.slice(5, 7)) - 1, Number(data.slice(8, 10)), 12,
+  ).getDay();
+  const profIds = professores.map((p) => p.id);
+  const folgaRows = await query<{ professor_id: number }>(
+    `SELECT professor_id FROM folgas_professor
+     WHERE tenant_id = ? AND dia_semana = ? AND professor_id IN (${profIds.map(() => "?").join(",")})`,
+    [tenant, weekday, ...profIds],
+  );
+  const folgas = new Set(folgaRows.map((r) => r.professor_id));
+  const ocupacaoRows = await query<{ professor_id: number; start_time: string; count: number }>(
+    `SELECT professor_id, start_time, COUNT(*) as count FROM agendamentos
+     WHERE tenant_id = ? AND aula_id = ? AND scheduled_date = ?
+       AND professor_id IN (${profIds.map(() => "?").join(",")})
+       AND status IN ('agendado', 'confirmado', 'concluido')
+     GROUP BY professor_id, start_time`,
+    [tenant, aula.id, data, ...profIds],
+  );
+  const ocupacao = new Map<string, number>();
+  for (const row of ocupacaoRows) {
+    ocupacao.set(`${row.professor_id}|${row.start_time}`, row.count);
+  }
+
   const now = new Date();
   const antecedenciaMs = settings.antecedencia_minima_min * 60 * 1000;
   const inicioMin = Number(dia.inicio.slice(0, 2)) * 60 + Number(dia.inicio.slice(3, 5));
   const fimMin = Number(dia.fim.slice(0, 2)) * 60 + Number(dia.fim.slice(3, 5));
   const passo = Math.max(15, settings.intervalo_min);
+  const [y, m, d] = data.split("-").map(Number);
   const horarios: Array<{ hora: string; vagas_restantes: number; professores: Array<{ id: number; name: string }> }> = [];
   for (let start = inicioMin; start + aula.duration <= fimMin; start += passo) {
     const hora = minutesToTime(start);
-    const [y, m, d] = data.split("-").map(Number);
     const [hh, mm] = hora.split(":").map(Number);
     const slot = new Date(y, m - 1, d, hh, mm, 0, 0);
     if (slot.getTime() - now.getTime() < antecedenciaMs) continue;
     const livres: Array<{ id: number; name: string }> = [];
     let vagas = 0;
     for (const prof of professores) {
-      if (await isFolga(tenant, prof.id, data)) continue;
-      const ocupadas = await vagasOcupadas(tenant, aula.id, prof.id, data, hora);
+      if (folgas.has(prof.id)) continue;
+      const ocupadas = ocupacao.get(`${prof.id}|${hora}`) ?? 0;
       if (ocupadas < aula.capacidade) {
         livres.push(prof);
         vagas = Math.max(vagas, aula.capacidade - ocupadas);

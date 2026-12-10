@@ -76,11 +76,13 @@ export function createApp(): Hono<Env> {
     if (path.startsWith("/api/owner/")) {
       const owner = await requireOwnerStrict(c as never);
       if (!owner) return c.json({ error: "Login necessário." }, 401);
+      c.set("tenantId", owner.tenant);
       await next();
       return;
     }
     const owner = await requireOwner(c as never);
     if (!owner) return c.json({ error: "Login necessário." }, 401);
+    c.set("tenantId", owner.tenant);
     await next();
   });
 

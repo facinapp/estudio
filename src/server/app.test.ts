@@ -90,14 +90,23 @@ test("API: agendamento rejeita telefone sem DDD, termo não aceito e domingo fec
 test("API: disponibilidade lista horários com vagas; domingo vem vazio", async () => {
   const { req } = setup();
   const date = nextWorkday();
+  const t0 = Date.now();
   const { res, body } = await req(`/api/public/disponibilidade?aula_id=1&professor_id=1&data=${date}`);
+  const elapsed = Date.now() - t0;
   assert.equal(res.status, 200);
+  assert.ok(elapsed < 2000, `disponibilidade demorou ${elapsed}ms`);
   assert.ok(body.horarios.some((h: any) => h.hora === "08:00"));
   assert.ok(body.horarios.some((h: any) => h.hora === "07:00"));
   assert.equal(body.horarios.find((h: any) => h.hora === "08:00").vagas_restantes, 15);
   assert.ok(!body.horarios.some((h: any) => h.hora === "20:30")); // 60 min não cabe antes das 21:00
   const sunday = await req(`/api/public/disponibilidade?aula_id=1&professor_id=1&data=${nextSunday()}`);
   assert.deepEqual(sunday.body.horarios, []);
+  // Qualquer professor (professor_id=0) também fica abaixo de 2s.
+  const t1 = Date.now();
+  const any = await req(`/api/public/disponibilidade?aula_id=1&professor_id=0&data=${date}`);
+  assert.equal(any.res.status, 200);
+  assert.ok(Date.now() - t1 < 2000);
+  assert.ok(any.body.horarios.length > 0);
 });
 
 test("API: capacidade da turma — 9ª reserva cai na lista de espera; cancelar promove", async () => {
