@@ -62,11 +62,11 @@ export function createApp(): Hono<Env> {
   });
 
   // Guarda do dono: TUDO em /api/* exige login do dono, EXCETO a agenda
-  // pública, o status e as entradas de login/cadastro. /api/owner/* é
-  // estrito: com o Access configurado, só o JWT do Access entra; sem
-  // Access, só o token do PIN. As demais rotas do dono usam requireOwner
-  // (modo piloto aberto até o PIN existir). A landing, a /agendar, a
-  // /p/<slug> e a /privacidade NUNCA passam por aqui.
+  // pública, o status e as entradas de login/cadastro. /api/owner/* usa
+  // requireOwnerStrict: Access JWT OU token do dono (conta/PIN). As
+  // demais rotas do dono usam requireOwner (modo piloto aberto até o
+  // PIN existir, quando o Access não está configurado). A landing, a
+  // /agendar, a /p/<slug> e a /privacidade NUNCA passam por aqui.
   app.use("/api/*", async (c, next) => {
     const path: string = c.req.path || "";
     if (path.startsWith("/api/public/") || ABERTO.includes(path)) {

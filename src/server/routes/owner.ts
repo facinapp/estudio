@@ -3,9 +3,9 @@
  * assinaturas, produtos e caixa.
  *
  * O PIN (setup/login/status) é público por necessidade; o resto passa
- * pela guarda do index.ts e exige login (Access, PIN ou modo piloto).
- * `requireOwnerStrict` vale para /api/owner/* quando o Access está
- * configurado: só o JWT do Access entra.
+ * pela guarda do index.ts e exige login (Access, conta, PIN ou modo
+ * piloto). `requireOwnerStrict` vale para /api/owner/*: Access JWT OU
+ * token do dono (conta/PIN); nunca só Access.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";

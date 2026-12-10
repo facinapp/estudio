@@ -122,30 +122,33 @@ test("auth-owner: (c)(d) token do tenant A não lê dados do tenant B", async ()
   assert.equal(b.res.status, 201);
   assert.notEqual(a.body.tenant, b.body.tenant);
 
-  // Token A com header do B: o JWT manda — dados são do A, não do B.
-  const aulasA = await req(
+  // Token A com header do B: tenant do token ≠ tenant da requisição → 401.
+  const cruzado = await req(
     "/api/owner/aulas",
     undefined,
     auth(a.body.token as string, b.body.tenant as string),
   );
+  assert.equal(cruzado.res.status, 401);
+
+  // Cada token só lê o próprio tenant.
+  const aulasA = await req("/api/owner/aulas", undefined, auth(a.body.token as string, a.body.tenant as string));
   assert.equal(aulasA.res.status, 200);
-  // Renomeia uma aula do A para marcar.
   const aulaId = aulasA.body.aulas[0].id as number;
   await req(`/api/owner/aulas/${aulaId}`, {
     method: "PUT",
     body: JSON.stringify({ name: "Aula exclusiva Alfa" }),
-  }, auth(a.body.token as string));
+  }, auth(a.body.token as string, a.body.tenant as string));
 
-  const aulasA2 = await req("/api/owner/aulas", undefined, auth(a.body.token as string));
+  const aulasA2 = await req("/api/owner/aulas", undefined, auth(a.body.token as string, a.body.tenant as string));
   assert.ok(aulasA2.body.aulas.some((x: any) => x.name === "Aula exclusiva Alfa"));
 
-  const aulasB = await req("/api/owner/aulas", undefined, auth(b.body.token as string));
+  const aulasB = await req("/api/owner/aulas", undefined, auth(b.body.token as string, b.body.tenant as string));
   assert.equal(aulasB.res.status, 200);
   assert.ok(!aulasB.body.aulas.some((x: any) => x.name === "Aula exclusiva Alfa"));
 
-  // Token A não passa na guarda se o segredo não bate (token adulterado).
+  // Token adulterado → 401.
   const fake = `${(a.body.token as string).split(".").slice(0, 2).join(".")}.assinatura-falsa`;
-  const denied = await req("/api/owner/resumo", undefined, auth(fake, b.body.tenant as string));
+  const denied = await req("/api/owner/resumo", undefined, auth(fake, a.body.tenant as string));
   assert.equal(denied.res.status, 401);
 });
 
