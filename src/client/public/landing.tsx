@@ -1,10 +1,14 @@
-/** Landing do estúdio — vitrine pública + entrada do agendamento. */
+/** Landing pública do estúdio — imagem real, dados do negócio, aulas. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type Aula, type Professor } from "../api";
+import { formatBRL } from "../lib/format";
 
-function formatBRL(value: number): string {
-  return (value ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
+type HorarioDia = { aberto: boolean; inicio: string; fim: string };
+
+const DIAS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+const HERO_IMG =
+  "https://images.unsplash.com/photo-1545205597-3d9d02c29597?auto=format&fit=crop&w=1600&q=80";
 
 export function Landing() {
   const params = new URLSearchParams(window.location.search);
@@ -13,6 +17,9 @@ export function Landing() {
   const agendarHref = tenantParam ? `/agendar?tenant=${encodeURIComponent(tenantParam)}` : "/agendar";
 
   const [nome, setNome] = useState("");
+  const [endereco, setEndereco] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
+  const [horarios, setHorarios] = useState<Record<string, HorarioDia>>({});
   const [aulas, setAulas] = useState<Aula[]>([]);
   const [professores, setProfessores] = useState<Professor[]>([]);
   const [erro, setErro] = useState("");
@@ -22,8 +29,16 @@ export function Landing() {
     setErro("");
     setCarregando(true);
     try {
-      const loja = await api<{ nome: string }>("GET", `/api/public/loja${qs}`, undefined, { timeoutMs: 8_000 });
+      const loja = await api<{
+        nome: string;
+        endereco?: string;
+        whatsapp?: string;
+        horarios?: Record<string, HorarioDia>;
+      }>("GET", `/api/public/loja${qs}`, undefined, { timeoutMs: 8_000 });
       setNome(loja.nome || "");
+      setEndereco(loja.endereco || "");
+      setWhatsapp(loja.whatsapp || "");
+      setHorarios(loja.horarios || {});
       const a = await api<{ aulas: Aula[] }>("GET", `/api/public/aulas${qs}`, undefined, { timeoutMs: 8_000 });
       setAulas(a.aulas);
       const p = await api<{ professores: Professor[] }>("GET", `/api/public/professores${qs}`, undefined, { timeoutMs: 8_000 });
@@ -37,72 +52,104 @@ export function Landing() {
 
   useEffect(() => { carregar(); }, []);
 
+  const abertos = DIAS.map((label, i) => {
+    const h = horarios[String(i)];
+    if (!h?.aberto) return null;
+    return `${label} ${h.inicio}–${h.fim}`;
+  }).filter(Boolean) as string[];
+
   return (
-    <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-      <header style={{ padding: "24px 0 8px" }}>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D", letterSpacing: "-0.02em" }}>facin</p>
-        <h1 style={{ margin: "12px 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>
-          {nome || (carregando ? "Carregando..." : "Estúdio")}
-        </h1>
-        <p style={{ margin: 0, color: "#4A4640", fontSize: 17 }}>
-          Escolha a aula, o professor e o horário. Sem aplicativo, sem cadastro.
-        </p>
-      </header>
-
-      <a href={agendarHref} class="btn-primary" style={{ textDecoration: "none", margin: "20px 0" }}>
-        Agendar uma aula
-      </a>
-
-      {erro && (
-        <div>
-          <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>
-          <button class="btn-secondary" style={{ marginTop: 12 }} onClick={carregar}>Tentar de novo</button>
+    <div class="landing">
+      <section class="landing-hero" style={{ backgroundImage: `linear-gradient(180deg, rgba(18,24,20,0.35) 0%, rgba(18,24,20,0.72) 100%), url(${HERO_IMG})` }}>
+        <div class="landing-hero-inner">
+          <p class="landing-brand">facin</p>
+          <h1 class="landing-name">{nome || (carregando ? "…" : "Estúdio")}</h1>
+          <p class="landing-tagline">
+            Escolha a aula, o professor e o horário. Sem aplicativo, sem cadastro.
+          </p>
+          <a href={agendarHref} class="btn-primary landing-cta">Agendar uma aula</a>
         </div>
-      )}
+      </section>
 
-      <h2 style={{ fontSize: 20, margin: "28px 0 12px" }}>Aulas</h2>
-      {!carregando && aulas.length === 0 && !erro && <p style={{ color: "#57534C" }}>Nenhuma aula cadastrada ainda.</p>}
-      {aulas.map((aula) => (
-        <div key={aula.id} class="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-            <div>
-              <p style={{ margin: 0, fontWeight: 600, fontSize: 17 }}>{aula.name}</p>
-              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{aula.description}</p>
-              <p style={{ margin: "8px 0 0", color: "#57534C", fontSize: 14 }}>
-                {aula.duration} min · até {aula.capacidade} alunos
+      <div class="landing-body">
+        {(endereco || abertos.length > 0 || whatsapp) && (
+          <section class="landing-info">
+            {endereco && (
+              <div>
+                <p class="label">Endereço</p>
+                <p class="item-title" style={{ fontWeight: 500 }}>{endereco}</p>
+              </div>
+            )}
+            {abertos.length > 0 && (
+              <div style={{ marginTop: endereco ? 16 : 0 }}>
+                <p class="label">Horários</p>
+                <p class="item-meta" style={{ lineHeight: 1.55 }}>{abertos.join(" · ")}</p>
+              </div>
+            )}
+            {whatsapp && (
+              <div style={{ marginTop: 16 }}>
+                <p class="label">WhatsApp</p>
+                <p class="item-meta">{whatsapp}</p>
+              </div>
+            )}
+          </section>
+        )}
+
+        {erro && (
+          <div style={{ marginTop: 20 }}>
+            <p class="banner-error">{erro}</p>
+            <button type="button" class="btn-secondary" style={{ marginTop: 12 }} onClick={carregar}>Tentar de novo</button>
+          </div>
+        )}
+
+        <h2 class="section-title">Aulas</h2>
+        {!carregando && aulas.length === 0 && !erro && (
+          <p class="muted">Nenhuma aula cadastrada ainda.</p>
+        )}
+        {aulas.map((aula) => (
+          <div key={aula.id} class="card" style={{ marginBottom: 12 }}>
+            <div class="row-between" style={{ gap: 12 }}>
+              <div>
+                <p class="item-title">{aula.name}</p>
+                <p class="item-meta">{aula.description}</p>
+                <p class="item-meta" style={{ marginTop: 8 }}>
+                  {aula.duration} min · até {aula.capacidade} alunos
+                </p>
+              </div>
+              <p class="font-mono item-price" style={{ whiteSpace: "nowrap" }}>
+                {formatBRL(aula.price)}
               </p>
             </div>
-            <p class="font-mono" style={{ margin: 0, fontWeight: 700, whiteSpace: "nowrap" }}>
-              {formatBRL(aula.price)}
-            </p>
           </div>
-        </div>
-      ))}
+        ))}
 
-      <h2 style={{ fontSize: 20, margin: "28px 0 12px" }}>Professores</h2>
-      {!carregando && professores.length === 0 && !erro && <p style={{ color: "#57534C" }}>Nenhum professor cadastrado ainda.</p>}
-      {professores.map((prof) => (
-        <div key={prof.id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{prof.name}</p>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{prof.title}</p>
-        </div>
-      ))}
+        <h2 class="section-title">Professores</h2>
+        {!carregando && professores.length === 0 && !erro && (
+          <p class="muted">Nenhum professor cadastrado ainda.</p>
+        )}
+        {professores.map((prof) => (
+          <div key={prof.id} class="card" style={{ marginBottom: 12 }}>
+            <p class="item-title">{prof.name}</p>
+            <p class="item-meta">{prof.title}</p>
+          </div>
+        ))}
 
-      <div class="card" style={{ marginTop: 28, background: "#E3F1EA", border: "none" }}>
-        <p style={{ margin: 0, fontWeight: 600 }}>O preço já está na tela.</p>
-        <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 15 }}>
-          Cada aula mostra o valor. Você escolhe sabendo quanto custa.
-        </p>
+        <div class="card landing-note">
+          <p class="item-title">O preço já está na tela.</p>
+          <p class="item-meta" style={{ marginTop: 6 }}>
+            Cada aula mostra o valor. Você escolhe sabendo quanto custa.
+          </p>
+        </div>
+
+        <footer class="landing-footer">
+          <p>estudio.facin.app. Agendamento e gestão para estúdios.</p>
+          <p style={{ marginTop: 8 }}>
+            <a href="/privacidade">Política de Privacidade</a>
+            {" · "}
+            <a href="/painel">Painel do dono</a>
+          </p>
+        </footer>
       </div>
-
-      <footer style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14 }}>
-        <p style={{ margin: 0 }}>estudio.facin.app. Agendamento e gestão para estúdios.</p>
-        <p style={{ margin: "8px 0 0" }}>
-          <a href="/privacidade" style={{ color: "#12663D" }}>Política de Privacidade</a>
-          {" · "}
-          <a href="/painel" style={{ color: "#12663D" }}>Painel do dono</a>
-        </p>
-      </footer>
     </div>
   );
 }
