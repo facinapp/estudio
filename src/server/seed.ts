@@ -68,10 +68,16 @@ async function seedIfEmpty(
 
 export async function ensureSeeded(): Promise<void> {
   try {
+    // Migração leve: bancos D1 antigos sem a coluna ativo nas aulas.
+    await run("ALTER TABLE aulas ADD COLUMN ativo INTEGER NOT NULL DEFAULT 1").catch(() => null);
     await run("INSERT OR IGNORE INTO _meta (key, value) VALUES ('booking_counter', '0')");
     await run("INSERT OR IGNORE INTO _meta (key, value) VALUES ('booking_prefix', 'AGD')");
     await seedIfEmpty("professores", ["id", "name", "email", "title", "color", "comissao_percent"], PROFESSORES);
-    await seedIfEmpty("aulas", ["id", "name", "description", "duration", "price", "capacidade", "color", "category"], AULAS);
+    await seedIfEmpty(
+      "aulas",
+      ["id", "name", "description", "duration", "price", "capacidade", "color", "category", "ativo"],
+      AULAS.map((row) => [...row, 1] as const),
+    );
     await seedIfEmpty("alunos", ["id", "name", "email", "phone"], ALUNOS);
     await seedIfEmpty("produtos", ["id", "name", "brand", "category", "price", "cost", "stock"], PRODUTOS);
     await seedIfEmpty("pacotes", ["id", "nome", "aulas_inclusas", "preco", "validade_dias", "ativo"], PACOTES);
@@ -86,7 +92,7 @@ export async function ensureSeeded(): Promise<void> {
  * e ids próprios (autoincremento). Idempotente: se o tenant já tem
  * professores, não faz nada.
  */
-export async function seedTenant(tenant: string): Promise<void> {
+export async function seedTenant(tenant: string, nomeEstudio = ""): Promise<void> {
   const existing = await get<{ count: number }>(
     "SELECT COUNT(*) as count FROM professores WHERE tenant_id = ?", [tenant],
   );
@@ -99,7 +105,7 @@ export async function seedTenant(tenant: string): Promise<void> {
   }
   for (const [, name, description, duration, price, capacidade, color, category] of AULAS) {
     await run(
-      "INSERT INTO aulas (tenant_id, name, description, duration, price, capacidade, color, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO aulas (tenant_id, name, description, duration, price, capacidade, color, category, ativo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
       [tenant, name, description, duration, price, capacidade, color, category],
     );
   }
@@ -116,9 +122,15 @@ export async function seedTenant(tenant: string): Promise<void> {
     );
   }
   await run(
-    "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, '', '')",
-    [tenant],
+    "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')",
+    [tenant, nomeEstudio],
   );
+  if (nomeEstudio) {
+    await run(
+      "UPDATE tenants SET nome = ? WHERE tenant_id = ? AND (nome IS NULL OR nome = '')",
+      [nomeEstudio, tenant],
+    ).catch(() => null);
+  }
 }
 
 export async function listProfessores(tenant: string): Promise<unknown[]> {
