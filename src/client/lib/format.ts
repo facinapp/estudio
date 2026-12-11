@@ -30,7 +30,8 @@ export type ScreenId =
   | "caixa"
   | "lembretes"
   | "mensagens"
-  | "ajustes";
+  | "ajustes"
+  | "plano";
 
 export const MAIN_NAV: Array<{ id: ScreenId; label: string }> = [
   { id: "hoje", label: "Hoje" },
@@ -46,4 +47,5 @@ export const MAIS_NAV: Array<{ id: ScreenId; label: string; hint: string }> = [
   { id: "lembretes", label: "Lembretes", hint: "Confirmações e WhatsApp" },
   { id: "mensagens", label: "Mensagens", hint: "Avisos para alunos" },
   { id: "ajustes", label: "Ajustes", hint: "Nome, horários e slug" },
+  { id: "plano", label: "Plano", hint: "Alunos ativos no mês e recursos" },
 ];

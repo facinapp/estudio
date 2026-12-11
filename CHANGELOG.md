@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Plano do estúdio: grátis até 15 alunos ativos no mês (fuso de São Paulo),
+  reservas ilimitadas, carência de 72 horas ao atingir o limite e, depois dela,
+  pausa só de reservas de alunos novos. Plano pago sem limite, ativado
+  manualmente pelo suporte facin, sem cobrança automática.
+- Tela Plano no painel, aviso no topo quando perto do limite, em carência ou
+  pausado, e linha "Aula reservada com o facin" nas páginas públicas do plano grátis.
+
+**Upgrading:** aplicar `src/server/migrations/005-plano.sql` no D1 existente.
+Para a ativação manual, configurar o segredo `FACIN_SUPORTE_TOKEN`; sem ele a
+rota de ativação fica desligada.
+
 ## 0.7.1 - 2026-11-17
 
 - Fix upcoming schedule windows so fractional-second start times exclude classes

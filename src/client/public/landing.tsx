@@ -1,7 +1,8 @@
-/** Landing pública do estúdio — imagem real, dados do negócio, aulas. */
+/** Landing pública do estúdio: imagem real, dados do negócio, aulas. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type Aula, type Professor } from "../api";
 import { formatBRL } from "../lib/format";
+import { LinhaMarca } from "./marca";
 
 type HorarioDia = { aberto: boolean; inicio: string; fim: string };
 
@@ -19,6 +20,7 @@ export function Landing() {
   const [nome, setNome] = useState("");
   const [endereco, setEndereco] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
+  const [marca, setMarca] = useState<boolean | null>(null);
   const [horarios, setHorarios] = useState<Record<string, HorarioDia>>({});
   const [aulas, setAulas] = useState<Aula[]>([]);
   const [professores, setProfessores] = useState<Professor[]>([]);
@@ -34,11 +36,13 @@ export function Landing() {
         endereco?: string;
         whatsapp?: string;
         horarios?: Record<string, HorarioDia>;
+        marca_facin?: boolean;
       }>("GET", `/api/public/loja${qs}`, undefined, { timeoutMs: 8_000 });
       setNome(loja.nome || "");
       setEndereco(loja.endereco || "");
       setWhatsapp(loja.whatsapp || "");
       setHorarios(loja.horarios || {});
+      setMarca(loja.marca_facin !== false);
       const a = await api<{ aulas: Aula[] }>("GET", `/api/public/aulas${qs}`, undefined, { timeoutMs: 8_000 });
       setAulas(a.aulas);
       const p = await api<{ professores: Professor[] }>("GET", `/api/public/professores${qs}`, undefined, { timeoutMs: 8_000 });
@@ -62,7 +66,7 @@ export function Landing() {
     <div class="landing">
       <section class="landing-hero" style={{ backgroundImage: `linear-gradient(180deg, rgba(18,24,20,0.35) 0%, rgba(18,24,20,0.72) 100%), url(${HERO_IMG})` }}>
         <div class="landing-hero-inner">
-          <p class="landing-brand">facin</p>
+          {marca === true && <p class="landing-brand">facin</p>}
           <h1 class="landing-name">{nome || (carregando ? "…" : "Estúdio")}</h1>
           <p class="landing-tagline">
             Escolha a aula, o professor e o horário. Sem aplicativo, sem cadastro.
@@ -142,7 +146,7 @@ export function Landing() {
         </div>
 
         <footer class="landing-footer">
-          <p>estudio.facin.app. Agendamento e gestão para estúdios.</p>
+          <LinhaMarca visivel={marca} />
           <p style={{ marginTop: 8 }}>
             <a href="/privacidade">Política de Privacidade</a>
             {" · "}

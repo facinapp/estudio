@@ -2,6 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, type Aula, type Professor, type Agendamento } from "../api";
 import { DateInput, parseDateInput, formatDateInput } from "../components/date-input";
+import { LinhaMarca } from "./marca";
 
 function formatBRL(value: number): string {
   return (value ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -33,6 +34,7 @@ export function Agendar() {
   const [aulas, setAulas] = useState<Aula[]>([]);
   const [professores, setProfessores] = useState<Professor[]>([]);
   const [nomeEstudio, setNomeEstudio] = useState("");
+  const [marca, setMarca] = useState<boolean | null>(null);
   const [aulaId, setAulaId] = useState(0);
   const [professorId, setProfessorId] = useState(0);
   const [data, setData] = useState("");
@@ -47,6 +49,7 @@ export function Agendar() {
   const [sucesso, setSucesso] = useState<null | {
     identifier: string; lista_espera: boolean; credito_origem: string;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
+    marca_facin?: boolean;
   }>(null);
   const [meus, setMeus] = useState<Agendamento[]>([]);
   const [verMeus, setVerMeus] = useState(false);
@@ -61,8 +64,8 @@ export function Agendar() {
     api<{ professores: Professor[] }>("GET", `/api/public/professores${qs}`)
       .then((d) => setProfessores(d.professores))
       .catch(() => {});
-    api<{ nome: string }>("GET", `/api/public/loja${qs}`)
-      .then((d) => setNomeEstudio(d.nome || ""))
+    api<{ nome: string; marca_facin?: boolean }>("GET", `/api/public/loja${qs}`)
+      .then((d) => { setNomeEstudio(d.nome || ""); setMarca(d.marca_facin !== false); })
       .catch(() => {});
   }, []);
 
@@ -104,10 +107,12 @@ export function Agendar() {
       const d = await api<{
         identifier: string; lista_espera: boolean; credito_origem: string;
         total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
+        marca_facin?: boolean;
       }>("POST", path, {
         nome, telefone, aula_id: aulaId, professor_id: professorId,
         data: iso, hora, observacoes, termo_aceito: termo,
       });
+      if (typeof d.marca_facin === "boolean") setMarca(d.marca_facin);
       setSucesso(d);
     } catch (e) {
       setErro((e as Error).message);
@@ -153,7 +158,9 @@ export function Agendar() {
   if (sucesso) {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-        <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
+        {marca === true
+          ? <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
+          : <p style={{ fontWeight: 700, fontSize: 20, color: "#12663D", margin: "24px 0 8px" }}>{nomeEstudio}</p>}
         <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>
           {sucesso.lista_espera ? "Você entrou na lista de espera" : "Aula marcada"}
         </h1>
@@ -173,7 +180,7 @@ export function Agendar() {
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
             {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de aulas."}
             {sucesso.credito_origem === "assinatura" && "Pago com a sua assinatura."}
-            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)} — pague no estúdio.`}
+            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague no estúdio.`}
           </p>
         </div>
         {sucesso.pix_payload && (
@@ -236,14 +243,15 @@ export function Agendar() {
         <p style={{ marginTop: 16, textAlign: "center" }}>
           <a href={homeHref} style={{ color: "#12663D" }}>Voltar para a página do estúdio</a>
         </p>
+        <LinhaMarca visivel={marca} />
       </div>
     );
   }
 
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-      <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 4px" }}>facin</p>
-      <h1 style={{ fontSize: 28, margin: "0 0 4px" }}>Agende sua aula</h1>
+      {marca === true && <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 4px" }}>facin</p>}
+      <h1 style={{ fontSize: 28, margin: marca === true ? "0 0 4px" : "24px 0 4px" }}>Agende sua aula</h1>
       {nomeEstudio && <p style={{ color: "#4A4640", margin: "0 0 8px", fontWeight: 600 }}>{nomeEstudio}</p>}
       <p style={{ color: "#57534C", margin: "0 0 20px" }}>
         {passo === 1 && "1 · Aula"}
@@ -256,7 +264,6 @@ export function Agendar() {
           {erro}
         </p>
       )}
-
       {passo === 1 && (
         <div>
           <p style={{ color: "#4A4640" }}>Qual aula você quer fazer?</p>
@@ -312,7 +319,7 @@ export function Agendar() {
           >
             <option value={0}>Qualquer professor</option>
             {professores.map((p) => (
-              <option key={p.id} value={p.id}>{p.name} — {p.title}</option>
+              <option key={p.id} value={p.id}>{p.name} · {p.title}</option>
             ))}
           </select>
 

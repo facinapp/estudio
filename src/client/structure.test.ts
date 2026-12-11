@@ -19,6 +19,7 @@ const SCREENS = [
   "lembretes-view.tsx",
   "messages-view.tsx",
   "settings-view.tsx",
+  "plano-view.tsx",
   "login-view.tsx",
   "ui.tsx",
 ] as const;
@@ -81,4 +82,30 @@ test("menu Mais lista professores, produtos e pacotes", () => {
   assert.ok(format.includes('"pacotes"'));
   assert.ok(format.includes("MAIS_NAV"));
   assert.ok(format.includes("MAIN_NAV"));
+});
+
+test("plano: tela no Mais, aviso na casca e sem preço no painel", () => {
+  const format = fs.readFileSync(path.join(ROOT, "lib", "format.ts"), "utf8");
+  assert.ok(format.includes('"plano"'));
+  const app = fs.readFileSync(path.join(ROOT, "app.tsx"), "utf8");
+  assert.ok(app.includes("PlanoView"));
+  assert.ok(app.includes("avisoDoPlano"));
+  const view = fs.readFileSync(path.join(COMPONENTS, "plano-view.tsx"), "utf8");
+  const lib = fs.readFileSync(path.join(ROOT, "lib", "plano.ts"), "utf8");
+  for (const src of [view, lib]) {
+    assert.ok(!/R\$|\/m[eê]s\b|cobran[cç]a autom[aá]tica ativa/i.test(src.replace(/Nada é cobrado automaticamente/g, "")), "painel não mostra preço");
+    assert.ok(!src.includes("\u2014"), "sem travessão longo");
+  }
+});
+
+test("plano: linha da marca nas três telas públicas, só quando marca_facin", () => {
+  for (const file of ["landing.tsx", "vitrine.tsx", "agendar.tsx"]) {
+    const src = fs.readFileSync(path.join(ROOT, "public", file), "utf8");
+    assert.ok(src.includes("<LinhaMarca visivel={marca}"), `${file} deve mostrar a linha da marca`);
+    assert.ok(src.includes("marca_facin"), `${file} deve ler marca_facin`);
+    assert.ok(!src.includes("\u2014"), `${file} sem travessão longo`);
+  }
+  const marca = fs.readFileSync(path.join(ROOT, "public", "marca.tsx"), "utf8");
+  assert.ok(marca.includes("Aula reservada com o facin"));
+  assert.ok(marca.includes("visivel !== true"));
 });

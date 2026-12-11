@@ -7,10 +7,10 @@ function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** Próximo dia útil (seg–sáb) a partir de amanhã. */
+/** Próximo dia de semana (seg–sex) a partir de amanhã; sábado abre mais tarde. */
 function nextWorkday(): string {
   const d = new Date();
-  do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0);
+  do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6);
   return isoOf(d);
 }
 

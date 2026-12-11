@@ -13,6 +13,8 @@ import { CaixaView } from "./components/caixa-view";
 import { LembretesView } from "./components/lembretes-view";
 import { MessagesView } from "./components/messages-view";
 import { SettingsView } from "./components/settings-view";
+import { PlanoView } from "./components/plano-view";
+import { avisoDoPlano, type PlanoInfo } from "./lib/plano";
 
 export function App() {
   const [logado, setLogado] = useState(false);
@@ -20,6 +22,7 @@ export function App() {
   const [tela, setTela] = useState<ScreenId>("hoje");
   const [maisAberto, setMaisAberto] = useState(false);
   const [nomeNegocio, setNomeNegocio] = useState("");
+  const [plano, setPlano] = useState<PlanoInfo | null>(null);
 
   useEffect(() => {
     const token = getToken();
@@ -43,6 +46,13 @@ export function App() {
       .catch(() => setNomeNegocio(""));
   }, [logado]);
 
+  useEffect(() => {
+    if (!logado) return;
+    api<PlanoInfo>("GET", "/api/owner/plano")
+      .then(setPlano)
+      .catch(() => setPlano(null));
+  }, [logado, tela]);
+
   function irPara(id: ScreenId) {
     setTela(id);
     setMaisAberto(false);
@@ -61,6 +71,7 @@ export function App() {
   }
 
   const maisAtivo = MAIS_NAV.some((m) => m.id === tela);
+  const aviso = plano && tela !== "plano" ? avisoDoPlano(plano) : "";
 
   return (
     <div class="app-shell">
@@ -81,6 +92,17 @@ export function App() {
         </div>
       </header>
 
+      {aviso && (
+        <button
+          type="button"
+          class={plano?.estado === "pausado" ? "plano-faixa plano-faixa-alerta" : "plano-faixa"}
+          onClick={() => irPara("plano")}
+        >
+          <span>{aviso}</span>
+          <span class="plano-faixa-link">Ver plano</span>
+        </button>
+      )}
+
       <main class="app-main">
         {tela === "hoje" && <HojeView />}
         {tela === "aulas" && <AulasView />}
@@ -92,6 +114,7 @@ export function App() {
         {tela === "lembretes" && <LembretesView />}
         {tela === "mensagens" && <MessagesView />}
         {tela === "ajustes" && <SettingsView />}
+        {tela === "plano" && <PlanoView />}
       </main>
 
       {maisAberto && (
