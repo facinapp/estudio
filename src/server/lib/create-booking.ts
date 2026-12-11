@@ -16,6 +16,7 @@ import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts
 import { vagasOcupadas } from "./bookings.ts";
 import { calcularSinal, mesDe } from "./retencao.ts";
 import { buildPixPayload } from "./pix.ts";
+import { podeCriarReserva } from "./plano.ts";
 
 export interface CreateBookingInput {
   tenant: string;
@@ -34,6 +35,7 @@ export interface CreateBookingInput {
 export interface CreateBookingResult {
   ok: boolean;
   error?: string;
+  code?: "limite_plano";
   bookingId?: number;
   identifier?: string;
   alunoId?: number;
@@ -157,6 +159,9 @@ export async function createBooking(
     "SELECT id, name, assinante FROM alunos WHERE tenant_id = ? AND phone = ?",
     [tenant, telefone],
   );
+  if (!(await podeCriarReserva(tenant, aluno?.id ?? null, now))) {
+    return { ok: false, error: "limite_plano", code: "limite_plano" };
+  }
   if (!aluno) {
     const res = await run(
       "INSERT INTO alunos (tenant_id, name, email, phone) VALUES (?, ?, ?, ?)",

@@ -243,3 +243,28 @@ CREATE TABLE IF NOT EXISTS mensagem_envios (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_mensagem_envios_tenant ON mensagem_envios(tenant_id, mensagem_id);
+-- Plano do estúdio (camada de plano). Um registro por tenant; sem registro
+-- = plano grátis. Ativação manual (suporte), sem cobrança automática.
+-- carencia_mes/carencia_inicio guardam a carência de 72h do mês em que o
+-- grátis chegou ao teto de alunos ativos.
+CREATE TABLE IF NOT EXISTS tenant_plano (
+  tenant_id TEXT PRIMARY KEY,
+  plano TEXT NOT NULL DEFAULT 'gratis',
+  ativado_em TEXT NOT NULL DEFAULT '',
+  origem TEXT NOT NULL DEFAULT 'manual',
+  observacao TEXT NOT NULL DEFAULT '',
+  carencia_mes TEXT NOT NULL DEFAULT '',
+  carencia_inicio TEXT NOT NULL DEFAULT '',
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+-- Uso mensal: alunos ativos no mês (fuso de São Paulo). Uma linha por
+-- aluno por mês, criada só quando uma reserva é confirmada; a chave
+-- primária garante que cada aluno conta uma única vez no mês.
+CREATE TABLE IF NOT EXISTS uso_mensal (
+  tenant_id TEXT NOT NULL,
+  mes TEXT NOT NULL,
+  aluno_id INTEGER NOT NULL,
+  agendamento_id INTEGER NOT NULL DEFAULT 0,
+  contado_em TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (tenant_id, mes, aluno_id)
+);

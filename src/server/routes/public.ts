@@ -14,6 +14,7 @@ import { getBookingByIdentifier, vagasOcupadas, promoverListaEspera, listBooking
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
+import { mostrarMarcaFacin, MSG_PAUSA_PUBLICA } from "../lib/plano.ts";
 
 export const publicRoutes = new Hono();
 
@@ -38,6 +39,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
     whatsapp: settings.whatsapp || tenantRow?.whatsapp || "",
     endereco: settings.endereco,
     horarios: settings.horarios,
+    marca_facin: await mostrarMarcaFacin(tenant),
     pix: {
       configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
     },
@@ -199,6 +201,7 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
+  if (result.code === "limite_plano") return c.json({ error: MSG_PAUSA_PUBLICA, code: result.code }, 402);
   if (!result.ok) return c.json({ error: result.error }, 400);
   const settings = await getSettings(tenant);
   const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Estúdio Piloto";
@@ -207,6 +210,7 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
   const booking = await getBookingByIdentifier(tenant, result.identifier!);
   return c.json({
     ok: true,
+    marca_facin: await mostrarMarcaFacin(tenant),
     identifier: result.identifier,
     lista_espera: result.listaEspera,
     credito_origem: result.creditoOrigem,

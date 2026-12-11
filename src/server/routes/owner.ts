@@ -19,6 +19,7 @@ import {
 } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { ensureSeeded } from "../seed.ts";
+import { registrarReservaConfirmada, MSG_PAUSA_PAINEL } from "../lib/plano.ts";
 
 export const ownerRoutes = new Hono();
 
@@ -156,6 +157,7 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
+  if (result.code === "limite_plano") return c.json({ error: MSG_PAUSA_PAINEL, code: result.code }, 402);
   if (!result.ok) return c.json({ error: result.error }, 400);
   const settings = await getSettings(tenant);
   const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Estúdio Piloto";
@@ -197,6 +199,9 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
       "UPDATE agendamentos SET status = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
       [to, id, tenant],
     );
+  }
+  if (to === "confirmado" || to === "concluido") {
+    await registrarReservaConfirmada(tenant, booking.aluno_id, booking.id);
   }
   const updated = await getBooking(tenant, id);
   return c.json({ ok: true, booking: updated });
