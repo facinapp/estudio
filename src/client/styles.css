@@ -830,3 +830,4 @@ html, body {
 .marca-facin { margin: 24px 0 0; text-align: center; color: var(--color-text-muted); font-size: 13px; }
 .marca-facin a { color: var(--color-brand); font-weight: 700; text-decoration: none; }
 .marca-facin a:hover { text-decoration: underline; }
+footer .marca-facin { margin: 0; text-align: inherit; }
