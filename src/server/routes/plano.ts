@@ -1,8 +1,8 @@
 /**
  * Plano do estúdio.
  *
- * GET  /api/owner/plano  — uso do mês, teto, estado e recursos (só o tenant logado).
- * POST /api/suporte/plano — ativação MANUAL pelo suporte facin. Exige o
+ * GET  /api/owner/plano : uso do mês, teto, estado e recursos (só o tenant logado).
+ * POST /api/suporte/plano: ativação MANUAL pelo suporte facin. Exige o
  *   header x-facin-suporte igual a FACIN_SUPORTE_TOKEN; sem o segredo
  *   configurado a rota fica desligada. Nunca cobra nada.
  */
@@ -23,7 +23,7 @@ function mesmoSegredo(a: string, b: string): boolean {
 
 planoRoutes.get("/api/owner/plano", async (c) => {
   if (!(await requireOwner(c as never))) return c.json({ error: "Login necessário." }, 401);
-  const tenant = tenantId(c);
+  const tenant = tenantId(c as never);
   const uso = await usoDoMes(tenant);
   const alunos = await listarAlunosAtivos(tenant, uso.mes);
   return c.json({
@@ -37,7 +37,8 @@ planoRoutes.get("/api/owner/plano", async (c) => {
 });
 
 planoRoutes.post("/api/suporte/plano", async (c) => {
-  const segredo = typeof c.env?.FACIN_SUPORTE_TOKEN === "string" ? (c.env.FACIN_SUPORTE_TOKEN as string) : "";
+  const env = c.env as { FACIN_SUPORTE_TOKEN?: unknown } | undefined;
+  const segredo = typeof env?.FACIN_SUPORTE_TOKEN === "string" ? env.FACIN_SUPORTE_TOKEN : "";
   if (!segredo) return c.json({ error: "Ativação manual desligada neste ambiente." }, 404);
   const enviado = c.req.header("x-facin-suporte") ?? "";
   if (!mesmoSegredo(enviado, segredo)) return c.json({ error: "Acesso negado." }, 403);

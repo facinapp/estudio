@@ -1,6 +1,7 @@
-/** Página pública de um estúdio — /p/<slug>. Um link por empresa. */
+/** Página pública de um estúdio: /p/<slug>. Um link por empresa. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type Aula, type Professor } from "../api";
+import { LinhaMarca } from "./marca";
 
 function formatBRL(value: number): string {
   return (value ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -10,6 +11,7 @@ export function Vitrine() {
   const slug = window.location.pathname.split("/p/")[1]?.split("/")[0] ?? "";
   const qs = `?tenant=${encodeURIComponent(slug)}`;
   const [nome, setNome] = useState("");
+  const [marca, setMarca] = useState<boolean | null>(null);
   const [aulas, setAulas] = useState<Aula[]>([]);
   const [professores, setProfessores] = useState<Professor[]>([]);
   const [erro, setErro] = useState("");
@@ -19,8 +21,9 @@ export function Vitrine() {
     setErro("");
     setCarregando(true);
     try {
-      const loja = await api<{ nome: string }>("GET", `/api/public/loja${qs}`, undefined, { timeoutMs: 8_000 });
+      const loja = await api<{ nome: string; marca_facin?: boolean }>("GET", `/api/public/loja${qs}`, undefined, { timeoutMs: 8_000 });
       setNome(loja.nome || slug);
+      setMarca(loja.marca_facin !== false);
       const a = await api<{ aulas: Aula[] }>("GET", `/api/public/aulas${qs}`, undefined, { timeoutMs: 8_000 });
       setAulas(a.aulas);
       const p = await api<{ professores: Professor[] }>("GET", `/api/public/professores${qs}`, undefined, { timeoutMs: 8_000 });
@@ -38,8 +41,10 @@ export function Vitrine() {
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
       <header style={{ padding: "24px 0 8px" }}>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D", letterSpacing: "-0.02em" }}>facin</p>
-        <h1 style={{ margin: "12px 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>
+        {marca === true && (
+          <p style={{ margin: "0 0 12px", fontWeight: 700, fontSize: 28, color: "#12663D", letterSpacing: "-0.02em" }}>facin</p>
+        )}
+        <h1 style={{ margin: "0 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>
           {nome || (carregando ? "Carregando..." : "Estúdio")}
         </h1>
         <p style={{ margin: 0, color: "#4A4640", fontSize: 17 }}>
@@ -87,7 +92,7 @@ export function Vitrine() {
       ))}
 
       <footer style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14 }}>
-        <p style={{ margin: 0 }}>estudio.facin.app. Agendamento e gestão para estúdios.</p>
+        <LinhaMarca visivel={marca} />
         <p style={{ margin: "8px 0 0" }}>
           <a href="/privacidade" style={{ color: "#12663D" }}>Política de Privacidade</a>
         </p>
