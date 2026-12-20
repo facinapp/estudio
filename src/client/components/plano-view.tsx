@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { type PlanoInfo, faltaAte, nomeDoMes, quandoCurto, viradaDoMes } from "../lib/plano";
 import { Card, EmptyState, ErrorState, ScreenHeader, SkeletonList } from "./ui";
+import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 function rotuloEstado(p: PlanoInfo): { texto: string; tom: "ok" | "atencao" | "alerta" | "pago" } {
   switch (p.estado) {
@@ -98,6 +99,7 @@ function AvisoDeEstado(props: { p: PlanoInfo }) {
 }
 
 export function PlanoView() {
+  const tlp = useThelinkpays();
   const [p, setP] = useState<PlanoInfo | null>(null);
   const [erro, setErro] = useState("");
 
@@ -177,6 +179,8 @@ export function PlanoView() {
         </p>
       )}
 
+<AssinarThelinkpays estado={tlp} />
+      {!tlp?.ligado && (<>
       {!pago && (
         <Card className="plano-ativar">
           <p class="plano-aviso-titulo">Como ativar o plano pago</p>
@@ -186,7 +190,7 @@ export function PlanoView() {
           </p>
         </Card>
       )}
-
+      </>)}
       <h2 class="section-title">Alunos ativos em {nomeDoMes(p.mes)}</h2>
       {p.alunos_ativos_lista.length === 0 ? (
         <EmptyState title="Nenhum aluno ativo ainda" body="Quando uma reserva for confirmada, o aluno aparece aqui." />
