@@ -23,7 +23,21 @@
  * do produto sustenta o painel sozinho.
  */
 import { get, run } from "../db.ts";
-import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, isValidPin, generateJwtSecret, parseOwnerTokenPayload } from "./owner-crypto.ts";
+import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, isValidPin, generateJwtSecret } from "../core/cripto.ts";
+
+/** Lê o payload do token SEM verificar a assinatura: só para saber de qual
+ * tenant buscar o segredo. A verificação vem logo depois. */
+function parseOwnerTokenPayload(token: string): { tenant?: string; email?: string; exp?: number } | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const data = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)), (ch) => ch.charCodeAt(0))));
+    return data && typeof data === "object" ? data : null;
+  } catch {
+    return null;
+  }
+}
 import { verifyAccessRequest } from "./access.ts";
 import { tenantId } from "./tenancy.ts";
 
