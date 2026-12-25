@@ -38,23 +38,33 @@ O que o Worker garante hoje:
   estúdio cadastrado cria o PIN já logado na conta, uma vez só.
 - **Google.** O ID token é conferido no Google (assinatura, `aud`, `iss`,
   validade, e-mail verificado). Sem `GOOGLE_CLIENT_ID`, o login com Google
-  responde 503.
-- **Tentativas.** 5 erros de PIN por estúdio ou de senha por e-mail (20 por
-  IP) em 15 minutos bloqueiam; no máximo 5 cadastros por IP por hora. PIN e
-  senha usam PBKDF2; o hash antigo é trocado no próximo login certo.
+  responde 503. A conta é achada só pelo `google_sub`: um e-mail que já tem
+  conta com senha e não tem esse Google responde 409 (entre com a senha).
+- **Tentativas.** Contadas antes de conferir, numa instrução só (pedidos em
+  paralelo não furam): 5 tentativas de PIN por estúdio ou de senha por
+  e-mail (20 por IP) em 15 minutos bloqueiam, e cada bloqueio seguido dobra
+  (até 24 h); no máximo 5 cadastros por IP por hora. PIN e senha usam
+  PBKDF2; o hash antigo é trocado no próximo login certo.
 - **Isolamento.** Ids do corpo (aula, professor, aluno, pacote, produto) são
   conferidos no estúdio do pedido, e todo JOIN compara o `tenant_id`.
-- **Rotas públicas.** "Meus agendamentos" pelo telefone devolve só data,
-  hora, aula, professor, status e código. Cancelar e remarcar pedem o
-  código e o telefone.
+- **Rotas públicas.** Estúdio que não existe responde 404. Reservar: até 10
+  por hora por IP e estúdio. Ver, cancelar e remarcar pedem o código do
+  agendamento e o telefone juntos (até 10 tentativas em 15 minutos por IP)
+  e devolvem só data, hora, aula, professor e situação. A reserva pública
+  não muda o nome de um aluno que já existe e não gasta pacote nem
+  assinatura: o dono aplica o crédito no painel ("Usar pacote ou
+  assinatura do aluno").
 - **Plano.** O dono não marca o plano pago; ele vem do thelinkpays ou do
   suporte (`/api/suporte/plano`, com `FACIN_SUPORTE_TOKEN`).
 - **Pix e nome por estúdio.** Cada estúdio cadastra a própria chave Pix em
   Configurações. `FACIN_PIX_*` e `FACIN_SHOP_NAME` só valem para o piloto
   `default`.
 - **Códigos AGD-N** vêm de um contador atômico do D1, sem repetir.
-- **Endereço (slug)** troca uma vez só e antes do plano pago, levando todas
-  as tabelas do estúdio.
+- **Endereço (slug)** troca uma vez só e antes do plano pago (conferido no
+  thelinkpays na hora), levando todas as tabelas do estúdio numa transação.
+  O endereço novo tem de estar livre em todas as tabelas, inclusive de
+  estúdio antigo sem linha em `tenants` (senão 409; nada é apagado). O
+  endereço antigo fica reservado e a vitrine antiga avisa o novo.
 
 Migração a aplicar no D1 existente, antes do deploy:
 
