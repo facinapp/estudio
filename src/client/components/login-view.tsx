@@ -15,7 +15,6 @@ export function LoginView(props: {
   const [erroPin, setErroPin] = useState("");
   const [erroConta, setErroConta] = useState("");
   const [carregando, setCarregando] = useState(false);
-  const [criarPin, setCriarPin] = useState(false);
   const [recuperar, setRecuperar] = useState(false);
   const [negocio, setNegocio] = useState(props.negocioNome || "");
 
@@ -35,17 +34,14 @@ export function LoginView(props: {
     setErroPin("");
     setCarregando(true);
     try {
-      if (criarPin) {
-        await api("POST", "/api/owner/setup", { pin });
-      }
       const d = await api<{ token: string; tenant: string }>("POST", "/api/owner/login", { pin });
       setToken(d.token, d.tenant);
       props.onLogin(d.tenant);
     } catch (e) {
       const msg = (e as Error).message;
       if (msg.includes("Nenhum PIN criado")) {
-        setCriarPin(true);
-        setErroPin("Crie o PIN de acesso do painel (4 a 8 dígitos). Só a primeira vez.");
+        // O PIN é criado já logado (Ajustes › PIN do painel), com a senha da conta.
+        setErroPin("Este estúdio ainda não tem PIN. Entre pela aba Conta e crie o PIN em Ajustes.");
       } else {
         setErroPin(msg);
       }
@@ -106,7 +102,7 @@ export function LoginView(props: {
         {modo === "pin" && (
           <div>
             {erroPin && <p class="banner-error">{erroPin}</p>}
-            <label class="label" htmlFor="pin">{criarPin ? "Crie o PIN de acesso" : "PIN de acesso"}</label>
+            <label class="label" htmlFor="pin">PIN de acesso</label>
             <input
               id="pin"
               class="field"
@@ -130,7 +126,7 @@ export function LoginView(props: {
               <button type="button" class="btn-secondary" onClick={() => setPin((p) => p.slice(0, -1))}>Apagar</button>
             </div>
             <button type="button" class="btn-primary" style={{ marginTop: 16 }} disabled={carregando || pin.length < 4} onClick={entrarPin}>
-              {carregando ? "Entrando..." : criarPin ? "Criar PIN e entrar" : "Entrar com PIN"}
+              {carregando ? "Entrando..." : "Entrar com PIN"}
             </button>
             <p class="recovery-hint">
               Esqueceu o PIN? Use a aba Conta ou peça ao dono para redefinir o acesso no suporte facin.

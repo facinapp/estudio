@@ -58,11 +58,11 @@ test("API: seed do piloto carrega aulas, professores, produtos e pacotes", async
   assert.equal(loja.body.pix.configurado, false);
 });
 
-test("API: agendamento público cria AGD-N com termo e código", async () => {
+test("API: agendamento público cria AGD-N-XXXXXX com termo e código", async () => {
   const { req } = setup();
   const { res, body } = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   assert.equal(res.status, 201);
-  assert.equal(body.identifier, "AGD-1");
+  assert.match(body.identifier, /^AGD-1-[A-HJ-NP-Z2-9]{6}$/);
   assert.equal(body.booking.status, "agendado");
   assert.equal(body.total, 45);
   assert.equal(body.booking.start_time, "08:00");
@@ -70,9 +70,9 @@ test("API: agendamento público cria AGD-N com termo e código", async () => {
   assert.equal(body.sinal_valor, 0);
   assert.equal(body.pix_payload, "");
   assert.equal(body.credito_origem, "avulso");
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=AGD-1");
+  const meus = await req(`/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=${body.identifier}`);
   assert.equal(meus.body.agendamentos.length, 1);
-  assert.equal(meus.body.agendamentos[0].identifier, "AGD-1");
+  assert.equal(meus.body.agendamentos[0].identifier, body.identifier);
 });
 
 test("API: agendamento rejeita telefone sem DDD, termo não aceito e domingo fechado", async () => {
@@ -117,24 +117,26 @@ test("API: capacidade da turma — 9ª reserva cai na lista de espera; cancelar 
     nome: `Aluna ${i}`, telefone: `(81) 99999-00${String(i).padStart(2, "0")}`,
     aula_id: 2, professor_id: 2, data: date, hora: "08:00", termo_aceito: true,
   });
+  const codigos: string[] = [];
   for (let i = 1; i <= 8; i++) {
     const r = await req("/api/public/agendamentos", { method: "POST", body: payload(i) });
     assert.equal(r.res.status, 201, `reserva ${i}`);
     assert.equal(r.body.lista_espera, false);
+    codigos.push(r.body.identifier);
   }
   const nona = await req("/api/public/agendamentos", { method: "POST", body: payload(9) });
   assert.equal(nona.res.status, 201);
   assert.equal(nona.body.lista_espera, true);
-  assert.equal(nona.body.identifier, "AGD-9");
+  assert.match(nona.body.identifier, /^AGD-9-/);
   // Cancelar uma das 8 promove a 9ª.
-  const cancel = await req("/api/public/agendamentos/AGD-1/cancelar", {
+  const cancel = await req(`/api/public/agendamentos/${codigos[0]}/cancelar`, {
     method: "POST", body: JSON.stringify({ telefone: "(81) 99999-0001" }),
   });
   assert.equal(cancel.res.status, 200);
   const lista = await req(`/api/owner/agendamentos?data=${date}`);
-  const promovida = lista.body.agendamentos.find((b: any) => b.identifier === "AGD-9");
+  const promovida = lista.body.agendamentos.find((b: any) => b.identifier === nona.body.identifier);
   assert.equal(promovida.status, "agendado");
-  const cancelada = lista.body.agendamentos.find((b: any) => b.identifier === "AGD-1");
+  const cancelada = lista.body.agendamentos.find((b: any) => b.identifier === codigos[0]);
   assert.equal(cancelada.status, "cancelado");
 });
 

@@ -213,7 +213,7 @@ export function Agendar() {
           <input
             id="codigo-meus"
             class="field font-mono"
-            placeholder="AGD-0"
+            placeholder="AGD-12-K7Q2MX"
             value={codigo}
             onInput={(e) => setCodigo((e.target as HTMLInputElement).value.toUpperCase())}
           />

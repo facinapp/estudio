@@ -10,7 +10,10 @@
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
+import {
+  requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, pedidoDoSuporte,
+  acessoDoEstudio, provaDoDono, gravarPinNovo, isValidPinNovo,
+} from "../lib/auth.ts";
 import {
   LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio,
 } from "../core/limite.ts";
@@ -38,34 +41,85 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
 
 /* ---------- PIN do dono ---------- */
 
+/**
+ * Cria ou troca o PIN do próprio estúdio (com o token do dono). O PIN novo
+ * tem 6 a 8 dígitos. Se já existe PIN, ou se a conta tem senha, o pedido
+ * traz o PIN atual (`pin_atual`) ou a senha da conta (`senha`): o token
+ * sozinho, se vazou, não põe um PIN do invasor. Errar conta no mesmo limite
+ * do login por PIN. Deu certo: troca o `jwt_secret` (todo token antigo cai)
+ * e devolve um token novo.
+ */
+async function trocarPin(
+  c: Parameters<typeof ipDoPedido>[0],
+  tenant: string,
+  body: { pin_novo?: string; pin?: string; pin_atual?: string; senha?: string } | null,
+  soCriar: boolean,
+): Promise<{ status: 200 | 400 | 403 | 409 | 429; body: Record<string, unknown> }> {
+  const pinNovo = String(body?.pin_novo ?? body?.pin ?? "");
+  const acesso = await acessoDoEstudio(tenant);
+  if (soCriar && acesso.pinHash) {
+    return { status: 409, body: { error: "PIN já criado para este estúdio. Para trocar, use Ajustes › PIN do painel." } };
+  }
+  if (!isValidPinNovo(pinNovo)) return { status: 400, body: { error: "PIN inválido. Use de 6 a 8 dígitos." } };
+  const prova = { pinAtual: body?.pin_atual, senha: body?.senha };
+  const chaveConta = `pin:${tenant}`;
+  if (prova.pinAtual || prova.senha) {
+    const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+    if (espera > 0) return { status: 429, body: { error: mensagemBloqueio(espera) } };
+  }
+  const resultado = await provaDoDono(acesso, prova);
+  if (resultado !== "ok") {
+    return {
+      status: 403,
+      body: {
+        error: resultado === "faltou"
+          ? (acesso.pinHash ? "Informe o PIN atual ou a senha da conta." : "Informe a senha da conta para criar o PIN.")
+          : "PIN atual ou senha incorretos.",
+      },
+    };
+  }
+  await limparTentativas(chaveConta);
+  const token = await gravarPinNovo(tenant, acesso.pinHash, pinNovo);
+  if (!token) return { status: 409, body: { error: "O PIN acabou de mudar. Entre de novo." } };
+  return { status: 200, body: { ok: true, token, tenant } };
+}
+
 // Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
-// instalação nova. Um estúdio cadastrado só cria o PIN já logado na conta.
+// instalação nova, e só com o segredo do suporte (x-facin-suporte igual a
+// FACIN_SUPORTE_TOKEN); sem ele, 404. Com o token do dono, cria o PIN que
+// ainda não existe (pedindo a senha da conta, como /api/owner/pin).
 ownerRoutes.post("/api/owner/setup", async (c) => {
-  const body = await c.req.json().catch(() => null) as { pin?: string } | null;
+  const body = await c.req.json().catch(() => null) as { pin?: string; senha?: string } | null;
   const pin = String(body?.pin ?? "");
   const owner = await requireOwner(c as never);
   if (owner) {
-    const result = await criarPinDaConta(owner.tenant, pin);
-    if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
-    return c.json({ ok: true });
+    const r = await trocarPin(c, owner.tenant, body, true);
+    return c.json(r.body, r.status);
   }
   const tenant = tenantId(c);
-  if (await ownerHasPin(c, tenant)) {
-    return c.json({ error: "PIN já criado para este estúdio — entre com o PIN." }, 409);
-  }
-  const result = await setupOwnerPin(c, tenant, pin);
-  if (!result.ok) {
-    if (result.status === 409) return c.json({ error: "Entre com a conta do estúdio para criar o PIN." }, 401);
-    return c.json({ error: result.error }, result.status ?? 400);
-  }
+  const result = await setupOwnerPin(c, tenant, pin, pedidoDoSuporte(c as never));
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   return c.json({ ok: true });
+});
+
+ownerRoutes.post("/api/owner/pin", async (c) => {
+  const owner = await requireOwnerStrict(c as never);
+  if (!owner) return c.json({ error: "Login necessário." }, 401);
+  const body = await c.req.json().catch(() => null) as { pin_novo?: string; pin_atual?: string; senha?: string } | null;
+  const r = await trocarPin(c, owner.tenant, body, false);
+  return c.json(r.body, r.status);
 });
 
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
+  // Estúdio sem linha de acesso: nada a conferir e nenhuma linha de
+  // tentativa criada (senão a tabela cresce com cada endereço inventado).
+  if (!(await acessoDoEstudio(tenant)).existe) {
+    return c.json({ error: "Nenhum PIN criado para este estúdio." }, 401);
+  }
   // Conta a tentativa ANTES de conferir o PIN, numa instrução só: uma rajada
-  // de PINs em paralelo não passa do limite. Cada bloqueio seguido dobra.
+  // de PINs em paralelo não passa do limite. Teto também por dia.
   const chaveConta = `pin:${tenant}`;
   const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);

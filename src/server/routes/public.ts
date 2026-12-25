@@ -8,10 +8,13 @@
  * Regras (revisão de segurança):
  *  - Estúdio que não existe (sem linha em `tenants`, fora o `default`) dá
  *    404 antes de qualquer coisa: nada de plano, uso ou linha criada.
- *  - Reservar: no máximo 10 por hora por IP e estúdio (LIMITE_PUBLICO).
- *  - Ver, cancelar e remarcar pedem o CÓDIGO e o telefone juntos, com no
- *    máximo 10 tentativas em 15 min por IP (LIMITE_CONSULTA), e devolvem só
- *    data, hora, aula, professor e situação.
+ *  - Reservar: no máximo 30 por hora por IP e estúdio (LIMITE_PUBLICO, sem
+ *    dobrar), contadas só depois de o formulário estar certo.
+ *  - Ver, cancelar e remarcar pedem o CÓDIGO (com o final aleatório,
+ *    `AGD-N-XXXXXX`) e o telefone juntos, com no máximo 20 tentativas em
+ *    15 min por IP e estúdio (LIMITE_CONSULTA, sem dobrar), e devolvem só
+ *    data, hora, aula, professor e situação. Código antigo (`AGD-N`): a
+ *    pessoa fala com o estúdio, que vê e mexe nele no painel.
  *  - A reserva não muda o nome de aluno que já existe nem gasta pacote ou
  *    assinatura dele (lib/create-booking.ts, `publico`).
  */
@@ -19,7 +22,8 @@ import { Hono, type Context } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
-import { createBooking, cancelBooking } from "../lib/create-booking.ts";
+import { createBooking, cancelBooking, erroDoFormulario } from "../lib/create-booking.ts";
+import { codigoPublicoValido } from "../lib/identifiers.ts";
 import { getBookingByIdentifier, vagasOcupadas, promoverListaEspera } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
@@ -61,10 +65,28 @@ function resumoPublico(b: BookingRow | null) {
   };
 }
 
+const MSG_CODIGO_ANTIGO = "Este código é do formato antigo. Para ver, cancelar ou remarcar esta aula, fale com o estúdio.";
+
+/** Normaliza o código do pedido; "" se vazio. */
+function codigoDoPedido(codigo: string): string {
+  return String(codigo ?? "").trim().toUpperCase().slice(0, 40);
+}
+
+/**
+ * Confere o pedido de consulta (formato do código) e conta no limite por IP
+ * e estúdio. Devolve a resposta de erro, ou null para seguir.
+ */
+async function barrarConsulta(c: Context, tenant: string, codigo: string): Promise<Response | null> {
+  if (!codigoPublicoValido(codigo)) return c.json({ error: MSG_CODIGO_ANTIGO }, 400);
+  const espera = await tentar([[`consulta:${tenant}:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  return null;
+}
+
 /** Código + telefone: o agendamento só aparece se os dois baterem. */
 async function agendamentoDoCodigo(tenant: string, codigo: string, telefone: string): Promise<BookingRow | null> {
-  const identifier = String(codigo ?? "").trim().toUpperCase();
-  if (!identifier || identifier.length > 32) return null;
+  const identifier = codigoDoPedido(codigo);
+  if (!codigoPublicoValido(identifier)) return null;
   const booking = await getBookingByIdentifier(tenant, identifier);
   if (!booking || booking.aluno_phone !== telefone) return null;
   return booking;
@@ -211,27 +233,38 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
   return c.json({ aula, data, horarios });
 });
 
+type CorpoReserva = {
+  nome?: string; telefone?: string; email?: string; aula_id?: number;
+  professor_id?: number; data?: string; hora?: string; observacoes?: string;
+  termo_aceito?: boolean;
+};
+
 publicRoutes.post("/api/public/agendamentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
+  // Erro de formulário responde antes de contar: quem digitou errado (ou
+  // dez alunos no Wi-Fi do estúdio) não gasta o limite de ninguém.
+  const body = await c.req.json().catch(() => null) as CorpoReserva | null;
+  if (!body) return c.json({ error: "Dados inválidos." }, 400);
+  const erro = erroDoFormulario({
+    nome: body.nome, telefone: body.telefone, termoAceito: body.termo_aceito === true,
+    aulaId: Number(body.aula_id ?? 0), professorId: Number(body.professor_id ?? 0),
+    data: String(body.data ?? ""), hora: String(body.hora ?? ""),
+  }, true);
+  if (erro) return c.json({ error: erro }, 400);
   // Conta antes de criar (numa instrução só): um script não lota a agenda.
   // Sem teto por estúdio, para ninguém de fora conseguir travar a agenda.
   const chave = `pub:${tenant}:${ipDoPedido(c)}`;
   const espera = await tentar([[chave, LIMITE_PUBLICO]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
-  const resposta = await reservar(c, tenant);
-  // Pedido recusado não criou nada: não pesa no limite.
+  const resposta = await reservar(c, tenant, body);
+  // Pedido recusado (horário cheio, fora do funcionamento) não criou nada:
+  // não pesa no limite.
   if (resposta.status >= 400 && resposta.status !== 402) await devolverTentativa(chave);
   return resposta;
 });
 
-async function reservar(c: Context, tenant: string): Promise<Response> {
-  const body = await c.req.json().catch(() => null) as {
-    nome?: string; telefone?: string; email?: string; aula_id?: number;
-    professor_id?: number; data?: string; hora?: string; observacoes?: string;
-    termo_aceito?: boolean;
-  } | null;
-  if (!body) return c.json({ error: "Dados inválidos." }, 400);
+async function reservar(c: Context, tenant: string, body: CorpoReserva): Promise<Response> {
   let professorId = Number(body.professor_id ?? 0);
   if (professorId === 0) {
     const aula = await get<{ capacidade: number }>(
@@ -290,7 +323,7 @@ async function reservar(c: Context, tenant: string): Promise<Response> {
 }
 
 /**
- * Ver o próprio agendamento: código (AGD-N, que a pessoa recebe ao marcar)
+ * Ver o próprio agendamento: código (AGD-N-XXXXXX, que a pessoa recebe ao marcar)
  * e telefone juntos. Só o telefone não lista nada: quem sabe o número de
  * alguém não descobre onde e quando a pessoa vai estar.
  */
@@ -301,8 +334,8 @@ publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
   const codigo = c.req.query("codigo") ?? "";
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
   if (!codigo.trim()) return c.json({ error: "Informe o código do agendamento." }, 400);
-  const espera = await tentar([[`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
-  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const barrado = await barrarConsulta(c, tenant, codigoDoPedido(codigo));
+  if (barrado) return barrado;
   const booking = await agendamentoDoCodigo(tenant, codigo, telefone);
   return c.json({ agendamentos: booking ? [resumoPublico(booking)] : [] });
 });
@@ -314,8 +347,8 @@ publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
   const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  const espera = await tentar([[`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
-  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const barrado = await barrarConsulta(c, tenant, codigoDoPedido(identifier));
+  if (barrado) return barrado;
   const booking = await agendamentoDoCodigo(tenant, identifier, telefone);
   if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
   if (booking.status === "concluido" || booking.status === "cancelado") {
@@ -336,8 +369,8 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
   if (!isValidDateBR(String(body?.data ?? ""))) return c.json({ error: "Data inválida." }, 400);
-  const espera = await tentar([[`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
-  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const barrado = await barrarConsulta(c, tenant, codigoDoPedido(identifier));
+  if (barrado) return barrado;
   const booking = await agendamentoDoCodigo(tenant, identifier, telefone);
   if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
   if (booking.status === "concluido" || booking.status === "cancelado") {

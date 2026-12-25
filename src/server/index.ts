@@ -26,7 +26,7 @@ export type Env = {
     FACIN_WHATSAPP?: string;
     /** Client ID do Google (login com Google). Sem ele, as rotas do Google respondem 503. */
     GOOGLE_CLIENT_ID?: string;
-    /** Segredo do suporte para ativar o plano manualmente (/api/suporte/plano). */
+    /** Segredo do suporte: plano manual (/api/suporte/plano), PIN de um estúdio (/api/suporte/acesso) e o primeiro PIN do piloto. */
     FACIN_SUPORTE_TOKEN?: string;
     THELINKPAYS_URL?: string;
     THELINKPAYS_SECRET?: string;
@@ -46,6 +46,7 @@ const ABERTO = [
   "/api/owner/setup",
   "/api/owner/status",
   "/api/suporte/plano",
+  "/api/suporte/acesso",
 ];
 
 export function createApp(): Hono<Env> {

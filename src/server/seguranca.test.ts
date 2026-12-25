@@ -73,24 +73,27 @@ test("google: token forjado com o e-mail da dona não entra; sem GOOGLE_CLIENT_I
 
 test("setup: PIN de outro estúdio dá 404; estúdio cadastrado sem token não ganha PIN", async () => {
   const { req, sqlite } = setup();
-  const naoExiste = await req("POST", "/api/owner/setup", { pin: "1234" }, { "x-facin-tenant": "estudio-alheio" });
+  const naoExiste = await req("POST", "/api/owner/setup", { pin: "123456" }, { "x-facin-tenant": "estudio-alheio" });
   assert.equal(naoExiste.status, 404);
   const vitima = await criarEstudio(req, "Estúdio Alvo");
-  const ataque = await req("POST", "/api/owner/setup", { pin: "1234" }, { "x-facin-tenant": vitima.tenant });
-  assert.equal(ataque.status, 401);
+  const ataque = await req("POST", "/api/owner/setup", { pin: "123456" }, { "x-facin-tenant": vitima.tenant });
+  assert.equal(ataque.status, 404);
   const row = sqlite.prepare("SELECT pin_hash FROM owner_auth WHERE tenant_id = ?").get(vitima.tenant) as { pin_hash: string };
   assert.equal(row.pin_hash, "", "o PIN do estúdio foi sobrescrito sem login");
-  const login = await req("POST", "/api/owner/login", { pin: "1234" }, { "x-facin-tenant": vitima.tenant });
+  const login = await req("POST", "/api/owner/login", { pin: "123456" }, { "x-facin-tenant": vitima.tenant });
   assert.equal(login.status, 401);
-  // Com o piloto já tendo dono, o `default` também não cria PIN sem token.
-  const piloto = await req("POST", "/api/owner/setup", { pin: "1234" });
+  // Sem o segredo do suporte, o `default` também não cria PIN sem token.
+  const piloto = await req("POST", "/api/owner/setup", { pin: "123456" });
   assert.equal(piloto.status, 404);
-  // Logado na conta, o dono cria o PIN do próprio estúdio (uma vez só).
-  const proprio = await req("POST", "/api/owner/setup", { pin: "4321" }, vitima.auth);
+  // Logado na conta (e com a senha), o dono cria o PIN do próprio estúdio (uma vez só).
+  const proprio = await req("POST", "/api/owner/setup", { pin: "432100", senha: "senha123" }, vitima.auth);
   assert.equal(proprio.status, 200, JSON.stringify(proprio.body));
-  const troca = await req("POST", "/api/owner/setup", { pin: "9999" }, vitima.auth);
+  // Criar o PIN troca o segredo: o token antigo cai; com o novo, o 2º setup dá 409.
+  assert.equal((await req("GET", "/api/owner/me", undefined, vitima.auth)).status, 401);
+  const novo = { authorization: `Bearer ${proprio.body.token}`, "x-facin-tenant": vitima.tenant };
+  const troca = await req("POST", "/api/owner/setup", { pin: "999999", senha: "senha123" }, novo);
   assert.equal(troca.status, 409);
-  const entra = await req("POST", "/api/owner/login", { pin: "4321" }, { "x-facin-tenant": vitima.tenant });
+  const entra = await req("POST", "/api/owner/login", { pin: "432100" }, { "x-facin-tenant": vitima.tenant });
   assert.equal(entra.status, 200);
 });
 
@@ -113,13 +116,13 @@ test("guarda: sem token é 401 mesmo sem PIN; token de outro estúdio também", 
 });
 
 test("limite: 5 PINs errados bloqueiam o 6º, até o certo; senha e cadastro também", async () => {
-  const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  const { req } = setup({ FACIN_SUPORTE_TOKEN: "segredo-do-suporte" });
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246810" }, { "x-facin-suporte": "segredo-do-suporte" })).status, 200);
   for (let i = 0; i < 5; i++) {
     const r = await req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": "203.0.113.9" });
     assert.equal(r.status, 401);
   }
-  const bloqueado = await req("POST", "/api/owner/login", { pin: "2468" }, { "cf-connecting-ip": "203.0.113.10" });
+  const bloqueado = await req("POST", "/api/owner/login", { pin: "246810" }, { "cf-connecting-ip": "203.0.113.10" });
   assert.equal(bloqueado.status, 429);
   assert.match(String(bloqueado.body.error), /tentativas|minuto/i);
 
@@ -424,7 +427,7 @@ test("B1/M2: com o thelinkpays ligado e fora do ar, a troca de endereço espera 
 test("limite: 30 PINs errados em paralelo, de IPs diferentes, passam no máximo 5", async () => {
   const { req } = setup();
   const loja = await criarEstudio(req, "Estúdio PIN");
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" }, loja.auth)).status, 200);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246810", senha: "senha123" }, loja.auth)).status, 200);
   const respostas = await Promise.all(Array.from({ length: 30 }, (_, i) =>
     req("POST", `/api/owner/login?tenant=${loja.tenant}`, { pin: String(1000 + i) }, { "cf-connecting-ip": `192.0.2.${i + 1}` })));
   const passaram = respostas.filter((r) => r.status !== 429).length;
@@ -439,15 +442,16 @@ test("B3: reserva pública tem limite por IP e estúdio, também em paralelo", a
   const { req, sqlite } = setup();
   const loja = await criarEstudio(req, "Estúdio Cheio");
   const { aula, professor } = await primeiros(req, loja.tenant);
-  const respostas = await Promise.all(Array.from({ length: 30 }, (_, i) =>
+  // LIMITE_PUBLICO: 30 por hora por IP e estúdio.
+  const respostas = await Promise.all(Array.from({ length: 45 }, (_, i) =>
     req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
       nome: `Falso ${i}`, telefone: `(81) 97000-${String(1000 + i)}`, aula_id: aula, professor_id: professor,
       data: proximoDiaUtil(), hora: "08:00", termo_aceito: true,
     }, { "cf-connecting-ip": "203.0.113.77" })));
   const criadas = respostas.filter((r) => r.status === 201).length;
-  assert.ok(criadas <= 10, `${criadas} reservas do mesmo IP`);
+  assert.ok(criadas <= 30, `${criadas} reservas do mesmo IP`);
   assert.ok(respostas.some((r) => r.status === 429));
-  assert.ok(contar(sqlite, "agendamentos", loja.tenant) <= 10);
+  assert.ok(contar(sqlite, "agendamentos", loja.tenant) <= 30);
   // Outro IP segue reservando: ninguém de fora trava a agenda do estúdio.
   const outro = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
     nome: "Aluna Real", telefone: "(81) 97111-0000", aula_id: aula, professor_id: professor,
@@ -460,13 +464,14 @@ test("B3: consultar, cancelar e remarcar por código têm limite por IP", async 
   const { req } = setup();
   const loja = await criarEstudio(req, "Estúdio Consulta");
   let bloqueou = false;
-  for (let i = 0; i < 12; i++) {
-    const r = await req("POST", `/api/public/agendamentos/AGD-${i + 1}/cancelar?tenant=${loja.tenant}`, { telefone: "81988880000" }, { "cf-connecting-ip": "203.0.113.90" });
+  // LIMITE_CONSULTA: 20 em 15 min por IP e estúdio.
+  for (let i = 0; i < 22; i++) {
+    const r = await req("POST", `/api/public/agendamentos/AGD-${i + 1}-ABCDEF/cancelar?tenant=${loja.tenant}`, { telefone: "81988880000" }, { "cf-connecting-ip": "203.0.113.90" });
     if (r.status === 429) { bloqueou = true; break; }
     assert.equal(r.status, 404);
   }
-  assert.ok(bloqueou, "12 códigos chutados sem bloqueio");
-  const consulta = await req("GET", `/api/public/meus-agendamentos?telefone=81988880000&codigo=AGD-99&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.90" });
+  assert.ok(bloqueou, "22 códigos chutados sem bloqueio");
+  const consulta = await req("GET", `/api/public/meus-agendamentos?telefone=81988880000&codigo=AGD-99-ABCDEF&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.90" });
   assert.equal(consulta.status, 429);
 });
 

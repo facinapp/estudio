@@ -17,7 +17,7 @@
  * (o painel funciona logo depois do cadastro, com FACIN_TENANT_ID=default).
  */
 import { get, run } from "../db.ts";
-import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, generateJwtSecret } from "../core/cripto.ts";
+import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, isValidPinNovo, generateJwtSecret } from "../core/cripto.ts";
 import { DEFAULT_TENANT } from "./tenancy.ts";
 
 export interface OwnerClaims {
@@ -25,7 +25,7 @@ export interface OwnerClaims {
   iss?: string;
 }
 
-export { isValidPin };
+export { isValidPin, isValidPinNovo };
 
 interface OwnerAuthRow {
   pin_hash: string;
@@ -86,21 +86,43 @@ export async function podeCriarPrimeiroPin(tenant: string): Promise<boolean> {
   return (any?.count ?? 0) === 0;
 }
 
+/** Comparação em tempo constante de dois segredos (texto). */
+export function mesmoSegredo(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
 /**
- * Cria o PIN do dono do piloto. `status` 404 quando o tenant não pode criar
- * PIN por aqui, 409 quando já existe acesso, 400 quando o PIN é inválido.
- * Nunca sobrescreve uma linha existente de `owner_auth`.
+ * O pedido traz o segredo do suporte (`x-facin-suporte` igual a
+ * FACIN_SUPORTE_TOKEN)? Sem o segredo configurado, nunca.
+ */
+export function pedidoDoSuporte(c: Ctx): boolean {
+  const segredo = typeof c.env?.FACIN_SUPORTE_TOKEN === "string" ? c.env.FACIN_SUPORTE_TOKEN : "";
+  if (!segredo) return false;
+  const enviado = c.req?.header?.("x-facin-suporte") ?? "";
+  return Boolean(enviado) && mesmoSegredo(enviado, segredo);
+}
+
+/**
+ * Cria o PIN do dono do piloto, SÓ pelo suporte (`suporte` = o pedido trouxe
+ * FACIN_SUPORTE_TOKEN). Anônimo, ou outro tenant: 404. 409 quando já existe
+ * acesso, 400 quando o PIN é inválido (6 a 8 dígitos). Nunca sobrescreve uma
+ * linha existente de `owner_auth`.
  */
 export async function setupOwnerPin(
   _c: unknown,
   tenant: string,
   pin: string,
+  suporte = false,
 ): Promise<{ ok: boolean; status?: 400 | 404 | 409; error?: string }> {
+  const naoEncontrado = { ok: false, status: 404 as const, error: "Estúdio não encontrado. Para criar o seu, faça o cadastro com e-mail e senha." };
+  if (!suporte) return naoEncontrado;
   if (await getOwnerAuth(tenant)) return { ok: false, status: 409, error: "O acesso deste estúdio já está criado — entre com o PIN ou com a conta." };
-  if (!(await podeCriarPrimeiroPin(tenant))) {
-    return { ok: false, status: 404, error: "Estúdio não encontrado. Para criar o seu, faça o cadastro com e-mail e senha." };
-  }
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!(await podeCriarPrimeiroPin(tenant))) return naoEncontrado;
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)",
     [tenant, await hashPin(pin), generateJwtSecret()],
@@ -109,21 +131,70 @@ export async function setupOwnerPin(
   return { ok: true };
 }
 
+/** Situação do acesso do estúdio: hash do PIN e hash da senha da conta. */
+export async function acessoDoEstudio(tenant: string): Promise<{ pinHash: string; senhaHash: string; existe: boolean }> {
+  const row = await getOwnerAuth(tenant);
+  const conta = await get<{ senha_hash: string }>(
+    "SELECT senha_hash FROM tenant_contas WHERE tenant_id = ? AND senha_hash <> '' ORDER BY id LIMIT 1", [tenant],
+  ).catch(() => null);
+  return { pinHash: row?.pin_hash ?? "", senhaHash: conta?.senha_hash ?? "", existe: row !== null };
+}
+
 /**
- * PIN de um estúdio que entrou pela conta (e-mail/Google): só com o token do
- * dono, e só quando ainda não há PIN. Trocar um PIN existente fica com o
- * suporte.
+ * O dono (já com token) prova que é ele antes de criar ou trocar o PIN: com
+ * o PIN atual, ou com a senha da conta. Um token roubado sozinho não basta:
+ * com ele dava para pôr um PIN próprio e continuar entrando depois de o
+ * token vencer. Só uma conta sem senha (só Google) e sem PIN cria o primeiro
+ * PIN com o token.
+ *
+ * Devolve "ok", "faltou" (nada informado) ou "errado".
  */
-export async function criarPinDaConta(
-  tenant: string,
-  pin: string,
-): Promise<{ ok: boolean; status?: 400 | 409; error?: string }> {
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+export async function provaDoDono(
+  acesso: { pinHash: string; senhaHash: string },
+  prova: { pinAtual?: string; senha?: string },
+): Promise<"ok" | "faltou" | "errado"> {
+  const pinAtual = String(prova.pinAtual ?? "");
+  const senha = String(prova.senha ?? "");
+  if (!acesso.pinHash && !acesso.senhaHash) return "ok";
+  if (!pinAtual && !senha) return "faltou";
+  if (pinAtual && acesso.pinHash && isValidPin(pinAtual) && (await verifyPin(pinAtual, acesso.pinHash))) return "ok";
+  if (senha && acesso.senhaHash && (await verifyPin(senha, acesso.senhaHash))) return "ok";
+  return "errado";
+}
+
+/**
+ * Grava o PIN novo (6 a 8 dígitos) e troca o `jwt_secret`: todo token
+ * emitido antes deixa de valer. Só muda se o PIN ainda é o que foi conferido
+ * (`pin_hash = ?`), para dois pedidos ao mesmo tempo não se atropelarem.
+ * Devolve o token novo, ou null se o PIN mudou no meio.
+ */
+export async function gravarPinNovo(tenant: string, pinHashAnterior: string, pinNovo: string): Promise<string | null> {
+  const segredo = generateJwtSecret();
   const res = await run(
-    "UPDATE owner_auth SET pin_hash = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ''",
-    [await hashPin(pin), tenant],
+    "UPDATE owner_auth SET pin_hash = ?, jwt_secret = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ?",
+    [await hashPin(pinNovo), segredo, tenant, pinHashAnterior],
   );
-  if (!res.changes) return { ok: false, status: 409, error: "PIN já criado para este estúdio." };
+  if (!res.changes) return null;
+  return signOwnerToken(segredo, tenant, 24 * 60 * 60);
+}
+
+/**
+ * O suporte cria ou troca o PIN de um estúdio que existe (o piloto, ou quem
+ * ficou sem entrar). Troca também o `jwt_secret`: os tokens antigos caem.
+ */
+export async function definirAcessoPeloSuporte(
+  tenant: string, pin: string,
+): Promise<{ ok: boolean; status?: 400 | 404; error?: string }> {
+  if (tenant !== DEFAULT_TENANT) {
+    const existe = await get<{ n: number }>("SELECT 1 as n FROM tenants WHERE tenant_id = ? AND slug_trocado_em NOT LIKE 'movido:%'", [tenant]);
+    if (!existe) return { ok: false, status: 404, error: "Estúdio não encontrado." };
+  }
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
+  await run(
+    `INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)
+     ON CONFLICT(tenant_id) DO UPDATE SET pin_hash = excluded.pin_hash, jwt_secret = excluded.jwt_secret, updated_at = datetime('now')`,
+    [tenant, await hashPin(pin), generateJwtSecret()],
+  );
   return { ok: true };
 }
 

@@ -37,3 +37,12 @@ INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp)
   SELECT DISTINCT tenant_id, '', '' FROM alunos WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
 INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp)
   SELECT DISTINCT tenant_id, '', '' FROM agendamentos WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
+-- Também quem só tem professores ou aulas cadastrados (modo aberto antigo) e
+-- quem só tem o plano pago. Plano grátis sozinho NÃO: a vitrine antiga criava
+-- essa linha para qualquer ?tenant= aberto, e isso não é um estúdio.
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp)
+  SELECT DISTINCT tenant_id, '', '' FROM professores WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp)
+  SELECT DISTINCT tenant_id, '', '' FROM aulas WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp)
+  SELECT tenant_id, '', '' FROM tenant_plano WHERE plano = 'pago' AND tenant_id NOT IN (SELECT tenant_id FROM tenants);

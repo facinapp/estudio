@@ -7,8 +7,10 @@
  *   - POST /api/auth/login: e-mail + senha -> token + tenant.
  *   - POST /api/auth/google: id_token do Google (GIS), conferido no Google
  *     (core/google.ts: assinatura, aud, iss, exp, e-mail verificado) ->
- *     conta só por google_sub; e-mail que já tem conta sem esse Google dá
- *     409 (entre com a senha). Cria o tenant quando é a primeira vez.
+ *     conta só por google_sub E com o mesmo e-mail da conta (um google_sub
+ *     plantado pelo código antigo não abre a conta de outro e-mail: 409);
+ *     e-mail que já tem conta sem esse Google dá 409 (entre com a senha).
+ *     Cria o tenant quando é a primeira vez.
  *     Sem GOOGLE_CLIENT_ID, 503.
  *   - POST /api/auth/slug: troca o endereço do tenant uma vez só, antes do
  *     plano pago, movendo TODAS as tabelas do tenant.
@@ -29,7 +31,7 @@
  */
 import { Hono } from "hono";
 import { batch, get, run } from "../db.ts";
-import { tenantId, slugifyTenant, isValidTenantSlug } from "../lib/tenancy.ts";
+import { tenantId, slugifyTenant, isValidTenantSlug, DEFAULT_TENANT } from "../lib/tenancy.ts";
 import { signOwnerToken, hashPin, verifyPin, hashLegado } from "../core/cripto.ts";
 import { verificarIdTokenGoogle } from "../core/google.ts";
 import {
@@ -152,10 +154,16 @@ authRoutes.post("/api/auth/google", async (c) => {
   // Entra só a conta ligada a ESTE Google (google_sub). O e-mail sozinho não
   // basta: o cadastro não confirma e-mail, então qualquer um pode ter criado
   // uma conta com o e-mail de outra pessoa e esperar ela entrar pelo Google.
-  const conta = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
+  const conta = await get<{ tenant_id: string; email: string }>(
+    "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
   );
   if (conta) {
+    // O código antigo gravava o `sub` de um token sem assinatura em qualquer
+    // conta: um id plantado antes do deploy não pode abrir a conta de outra
+    // pessoa. O e-mail confirmado pelo Google tem de ser o da conta.
+    if (String(conta.email ?? "").trim().toLowerCase() !== claims.email) {
+      return c.json({ error: "Esta conta Google não é a do estúdio. Entre com e-mail e senha ou fale com o suporte." }, 409);
+    }
     const token = await issueToken(conta.tenant_id);
     return c.json({ ok: true, token, tenant: conta.tenant_id });
   }
@@ -199,6 +207,11 @@ authRoutes.post("/api/auth/slug", async (c) => {
   const slug = String(body?.slug ?? "").trim().toLowerCase();
   if (!isValidTenantSlug(slug)) return c.json({ error: "Slug inválido. Use letras minúsculas, números e hífen." }, 400);
   if (slug === tenant) return c.json({ error: "Este já é o endereço do estúdio." }, 400);
+  // O piloto `default` sempre responde na vitrine (lib/endereco.ts): trocando,
+  // ele seguiria no ar sem dono. Fica com o suporte.
+  if (tenant === DEFAULT_TENANT) {
+    return c.json({ error: "O endereço do estúdio piloto não muda por aqui. Fale com o suporte." }, 403);
+  }
   const atual = await get<{ slug_trocado_em: string }>(
     "SELECT slug_trocado_em FROM tenants WHERE tenant_id = ?", [tenant],
   );
@@ -224,8 +237,11 @@ authRoutes.post("/api/auth/slug", async (c) => {
   if (situacao === "solto") {
     passos.push({ sql: "DELETE FROM tenant_plano WHERE tenant_id = ? AND plano <> 'pago'", params: [slug] });
   }
+  // `AND slug_trocado_em = ''`: numa segunda troca simultânea do mesmo dono,
+  // a linha do endereço antigo já é a de reserva; o UPDATE não pega nada, o
+  // INSERT da reserva no fim bate na chave e o batch inteiro volta (409).
   passos.push({
-    sql: "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?",
+    sql: "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ? AND slug_trocado_em = ''",
     params: [slug, tenant],
   });
   for (const table of TABELAS_DO_TENANT) {
