@@ -25,18 +25,9 @@ export function App() {
   const [plano, setPlano] = useState<PlanoInfo | null>(null);
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status")
-        .then((s) => {
-          if (!s.hasPin && !s.accessConfigured) setLogado(true);
-          setChecando(false);
-        })
-        .catch(() => setChecando(false));
-    } else {
-      setLogado(true);
-      setChecando(false);
-    }
+    // Sem token não há painel: não existe mais modo piloto aberto.
+    if (getToken()) setLogado(true);
+    setChecando(false);
   }, []);
 
   useEffect(() => {

@@ -52,6 +52,7 @@ export function Agendar() {
     marca_facin?: boolean;
   }>(null);
   const [meus, setMeus] = useState<Agendamento[]>([]);
+  const [codigo, setCodigo] = useState("");
   const [verMeus, setVerMeus] = useState(false);
 
   const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
@@ -113,6 +114,7 @@ export function Agendar() {
         data: iso, hora, observacoes, termo_aceito: termo,
       });
       if (typeof d.marca_facin === "boolean") setMarca(d.marca_facin);
+      setCodigo(d.identifier);
       setSucesso(d);
     } catch (e) {
       setErro((e as Error).message);
@@ -127,7 +129,7 @@ export function Agendar() {
     try {
       const d = await api<{ agendamentos: Agendamento[] }>(
         "GET",
-        `/api/public/meus-agendamentos?telefone=${encodeURIComponent(telefone)}${tenantQS}`,
+        `/api/public/meus-agendamentos?telefone=${encodeURIComponent(telefone)}&codigo=${encodeURIComponent(codigo)}${tenantQS}`,
       );
       setMeus(d.agendamentos);
       setVerMeus(true);
@@ -205,8 +207,16 @@ export function Agendar() {
         <div class="card" style={{ marginTop: 16 }}>
           <p style={{ margin: "0 0 8px", fontWeight: 600 }}>Ver ou cancelar</p>
           <p style={{ margin: "0 0 12px", color: "#57534C", fontSize: 14 }}>
-            Use o mesmo telefone do agendamento para listar e cancelar.
+            Use o código do agendamento e o mesmo telefone para ver e cancelar.
           </p>
+          <label class="label" htmlFor="codigo-meus">Código</label>
+          <input
+            id="codigo-meus"
+            class="field font-mono"
+            placeholder="AGD-12-K7Q2MX"
+            value={codigo}
+            onInput={(e) => setCodigo((e.target as HTMLInputElement).value.toUpperCase())}
+          />
           <label class="label" htmlFor="tel-meus">Telefone com DDD</label>
           <input
             id="tel-meus"
@@ -216,14 +226,14 @@ export function Agendar() {
             value={telefone}
             onInput={(e) => setTelefone(formatPhone((e.target as HTMLInputElement).value))}
           />
-          <button class="btn-secondary" style={{ marginTop: 12 }} disabled={carregando || telefone.length < 14} onClick={carregarMeus}>
-            {carregando ? "Buscando..." : "Ver meus agendamentos"}
+          <button class="btn-secondary" style={{ marginTop: 12 }} disabled={carregando || telefone.length < 14 || !codigo.trim()} onClick={carregarMeus}>
+            {carregando ? "Buscando..." : "Ver agendamento"}
           </button>
           {verMeus && meus.length === 0 && (
             <p style={{ marginTop: 12, color: "#57534C" }}>Nenhum agendamento encontrado.</p>
           )}
           {meus.map((m) => (
-            <div key={m.id} style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #D4CEC2" }}>
+            <div key={m.identifier} style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #D4CEC2" }}>
               <p style={{ margin: 0, fontWeight: 600 }}>{m.identifier} · {m.aula_name}</p>
               <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
                 {formatDateInput(m.scheduled_date)} às {m.start_time} · {m.status}

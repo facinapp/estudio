@@ -72,9 +72,9 @@ const BOOKING_SELECT = `
   SELECT b.*, c.name as aluno_name, c.phone as aluno_phone,
          s.name as aula_name, st.name as professor_name
   FROM agendamentos b
-  LEFT JOIN alunos c ON c.id = b.aluno_id
-  LEFT JOIN aulas s ON s.id = b.aula_id
-  LEFT JOIN professores st ON st.id = b.professor_id
+  LEFT JOIN alunos c ON c.id = b.aluno_id AND c.tenant_id = b.tenant_id
+  LEFT JOIN aulas s ON s.id = b.aula_id AND s.tenant_id = b.tenant_id
+  LEFT JOIN professores st ON st.id = b.professor_id AND st.tenant_id = b.tenant_id
 `;
 
 export async function getBooking(tenant: string, id: number): Promise<BookingRow | null> {
@@ -121,7 +121,7 @@ export interface CaixaRow {
 export async function caixaDoDia(tenant: string, dateISO: string): Promise<CaixaRow> {
   const concluidos = await query<{ total: number; forma_pagamento: string; professor_id: number; professor_name: string; comissao_valor: number }>(
     `SELECT b.total, b.forma_pagamento, b.professor_id, COALESCE(st.name, '') as professor_name, b.comissao_valor
-     FROM agendamentos b LEFT JOIN professores st ON st.id = b.professor_id
+     FROM agendamentos b LEFT JOIN professores st ON st.id = b.professor_id AND st.tenant_id = b.tenant_id
      WHERE b.tenant_id = ? AND b.scheduled_date = ? AND b.status = 'concluido'`,
     [tenant, dateISO],
   );

@@ -3,16 +3,22 @@
  * assinaturas, produtos e caixa.
  *
  * O PIN (setup/login/status) é público por necessidade; o resto passa
- * pela guarda do index.ts e exige login (Access, conta, PIN ou modo
- * piloto). `requireOwnerStrict` vale para /api/owner/*: Access JWT OU
- * token do dono (conta/PIN); nunca só Access.
+ * pela guarda do index.ts e exige o token do dono do próprio tenant.
+ * O login por PIN tem limite de tentativas por tenant e por IP, contado
+ * antes de conferir (core/limite.ts `tentar`).
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, accessConfigured } from "../lib/auth.ts";
-import { getSettings } from "../lib/settings.ts";
-import { createBooking, cancelBooking } from "../lib/create-booking.ts";
+import {
+  requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, pedidoDoSuporte,
+  acessoDoEstudio, provaDoDono, gravarPinNovo, isValidPinNovo,
+} from "../lib/auth.ts";
+import {
+  LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio,
+} from "../core/limite.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
+import { createBooking, cancelBooking, usarCreditoNoAgendamento } from "../lib/create-booking.ts";
 import {
   getBooking, listBookingsForDate, caixaDoDia, resumoDoDia,
   canTransition, calcularComissao, promoverListaEspera,
@@ -35,35 +41,104 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
 
 /* ---------- PIN do dono ---------- */
 
-ownerRoutes.post("/api/owner/setup", async (c) => {
-  const tenant = tenantId(c);
-  const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const result = await setupOwnerPin(c, tenant, String(body?.pin ?? ""));
-  if (!result.ok) {
-    const status = result.error?.includes("já criado") ? 409 : 400;
-    return c.json({ error: result.error }, status);
+/**
+ * Cria ou troca o PIN do próprio estúdio (com o token do dono). O PIN novo
+ * tem 6 a 8 dígitos. Se já existe PIN, ou se a conta tem senha, o pedido
+ * traz o PIN atual (`pin_atual`) ou a senha da conta (`senha`): o token
+ * sozinho, se vazou, não põe um PIN do invasor. Errar conta no mesmo limite
+ * do login por PIN. Deu certo: troca o `jwt_secret` (todo token antigo cai)
+ * e devolve um token novo.
+ */
+async function trocarPin(
+  c: Parameters<typeof ipDoPedido>[0],
+  tenant: string,
+  body: { pin_novo?: string; pin?: string; pin_atual?: string; senha?: string } | null,
+  soCriar: boolean,
+): Promise<{ status: 200 | 400 | 403 | 409 | 429; body: Record<string, unknown> }> {
+  const pinNovo = String(body?.pin_novo ?? body?.pin ?? "");
+  const acesso = await acessoDoEstudio(tenant);
+  if (soCriar && acesso.pinHash) {
+    return { status: 409, body: { error: "PIN já criado para este estúdio. Para trocar, use Ajustes › PIN do painel." } };
   }
+  if (!isValidPinNovo(pinNovo)) return { status: 400, body: { error: "PIN inválido. Use de 6 a 8 dígitos." } };
+  const prova = { pinAtual: body?.pin_atual, senha: body?.senha };
+  const chaveConta = `pin:${tenant}`;
+  if (prova.pinAtual || prova.senha) {
+    const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+    if (espera > 0) return { status: 429, body: { error: mensagemBloqueio(espera) } };
+  }
+  const resultado = await provaDoDono(acesso, prova);
+  if (resultado !== "ok") {
+    return {
+      status: 403,
+      body: {
+        error: resultado === "faltou"
+          ? (acesso.pinHash ? "Informe o PIN atual ou a senha da conta." : "Informe a senha da conta para criar o PIN.")
+          : "PIN atual ou senha incorretos.",
+      },
+    };
+  }
+  await limparTentativas(chaveConta);
+  const token = await gravarPinNovo(tenant, acesso.pinHash, pinNovo);
+  if (!token) return { status: 409, body: { error: "O PIN acabou de mudar. Entre de novo." } };
+  return { status: 200, body: { ok: true, token, tenant } };
+}
+
+// Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
+// instalação nova, e só com o segredo do suporte (x-facin-suporte igual a
+// FACIN_SUPORTE_TOKEN); sem ele, 404. Com o token do dono, cria o PIN que
+// ainda não existe (pedindo a senha da conta, como /api/owner/pin).
+ownerRoutes.post("/api/owner/setup", async (c) => {
+  const body = await c.req.json().catch(() => null) as { pin?: string; senha?: string } | null;
+  const pin = String(body?.pin ?? "");
+  const owner = await requireOwner(c as never);
+  if (owner) {
+    const r = await trocarPin(c, owner.tenant, body, true);
+    return c.json(r.body, r.status);
+  }
+  const tenant = tenantId(c);
+  const result = await setupOwnerPin(c, tenant, pin, pedidoDoSuporte(c as never));
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   return c.json({ ok: true });
+});
+
+ownerRoutes.post("/api/owner/pin", async (c) => {
+  const owner = await requireOwnerStrict(c as never);
+  if (!owner) return c.json({ error: "Login necessário." }, 401);
+  const body = await c.req.json().catch(() => null) as { pin_novo?: string; pin_atual?: string; senha?: string } | null;
+  const r = await trocarPin(c, owner.tenant, body, false);
+  return c.json(r.body, r.status);
 });
 
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
+  // Estúdio sem linha de acesso: nada a conferir e nenhuma linha de
+  // tentativa criada (senão a tabela cresce com cada endereço inventado).
+  if (!(await acessoDoEstudio(tenant)).existe) {
+    return c.json({ error: "Nenhum PIN criado para este estúdio." }, 401);
+  }
+  // Conta a tentativa ANTES de conferir o PIN, numa instrução só: uma rajada
+  // de PINs em paralelo não passa do limite. Teto também por dia.
+  const chaveConta = `pin:${tenant}`;
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
   if (!result.ok) return c.json({ error: result.error }, 401);
+  await limparTentativas(chaveConta);
   return c.json({ ok: true, token: result.token, tenant });
 });
 
 ownerRoutes.get("/api/owner/status", async (c) => {
   const tenant = tenantId(c);
   const hasPin = await ownerHasPin(c, tenant);
-  return c.json({ tenant, hasPin, accessConfigured: accessConfigured(c) });
+  return c.json({ tenant, hasPin });
 });
 
 ownerRoutes.get("/api/owner/me", async (c) => {
   const owner = await requireOwnerStrict(c);
   if (!owner) return c.json({ error: "Login necessário." }, 401);
-  return c.json({ tenant: owner.tenant, email: owner.email ?? null, iss: owner.iss ?? null });
+  return c.json({ tenant: owner.tenant, iss: owner.iss ?? null });
 });
 
 /* ---------- Resumo e caixa ---------- */
@@ -75,7 +150,7 @@ ownerRoutes.get("/api/owner/resumo", async (c) => {
   const data = c.req.query("data") ?? todayISO();
   const resumo = await resumoDoDia(tenant, data);
   const settings = await getSettings(tenant);
-  return c.json({ ...resumo, shopName: settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Estúdio Piloto" });
+  return c.json({ ...resumo, shopName: nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined) });
 });
 
 ownerRoutes.get("/api/owner/caixa", async (c) => {
@@ -101,16 +176,16 @@ ownerRoutes.get("/api/owner/agendamentos", async (c) => {
   } else if (alunoId > 0) {
     rows = await query(
       `SELECT b.*, c.name as aluno_name, c.phone as aluno_phone, s.name as aula_name, st.name as professor_name
-       FROM agendamentos b LEFT JOIN alunos c ON c.id = b.aluno_id
-       LEFT JOIN aulas s ON s.id = b.aula_id LEFT JOIN professores st ON st.id = b.professor_id
+       FROM agendamentos b LEFT JOIN alunos c ON c.id = b.aluno_id AND c.tenant_id = b.tenant_id
+       LEFT JOIN aulas s ON s.id = b.aula_id AND s.tenant_id = b.tenant_id LEFT JOIN professores st ON st.id = b.professor_id AND st.tenant_id = b.tenant_id
        WHERE b.tenant_id = ? AND b.aluno_id = ? ORDER BY b.scheduled_date DESC, b.start_time DESC`,
       [tenant, alunoId],
     );
   } else {
     rows = await query(
       `SELECT b.*, c.name as aluno_name, c.phone as aluno_phone, s.name as aula_name, st.name as professor_name
-       FROM agendamentos b LEFT JOIN alunos c ON c.id = b.aluno_id
-       LEFT JOIN aulas s ON s.id = b.aula_id LEFT JOIN professores st ON st.id = b.professor_id
+       FROM agendamentos b LEFT JOIN alunos c ON c.id = b.aluno_id AND c.tenant_id = b.tenant_id
+       LEFT JOIN aulas s ON s.id = b.aula_id AND s.tenant_id = b.tenant_id LEFT JOIN professores st ON st.id = b.professor_id AND st.tenant_id = b.tenant_id
        WHERE b.tenant_id = ? ORDER BY b.scheduled_date DESC, b.start_time DESC LIMIT 200`,
       [tenant],
     );
@@ -126,7 +201,7 @@ ownerRoutes.get("/api/owner/agendamentos/:id", async (c) => {
   if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
   const produtos = await query(
     `SELECT ap.*, p.name as produto_name FROM agendamento_produtos ap
-     LEFT JOIN produtos p ON p.id = ap.produto_id WHERE ap.tenant_id = ? AND ap.agendamento_id = ?`,
+     LEFT JOIN produtos p ON p.id = ap.produto_id AND p.tenant_id = ap.tenant_id WHERE ap.tenant_id = ? AND ap.agendamento_id = ?`,
     [tenant, booking.id],
   );
   return c.json({ ...booking, produtos });
@@ -160,7 +235,7 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
   if (result.code === "limite_plano") return c.json({ error: MSG_PAUSA_PAINEL, code: result.code }, 402);
   if (!result.ok) return c.json({ error: result.error }, 400);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Estúdio Piloto";
+  const shopName = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
   if (apt) await gerarFilaParaAgendamento(tenant, shopName, apt, settings.lembrete_janelas);
   return c.json({ ok: true, identifier: result.identifier, lista_espera: result.listaEspera }, 201);
@@ -205,6 +280,16 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
   }
   const updated = await getBooking(tenant, id);
   return c.json({ ok: true, booking: updated });
+});
+
+// A agenda pública não gasta crédito sozinha: o dono aplica aqui o pacote ou
+// a assinatura do aluno, depois de conferir que a reserva é dele.
+ownerRoutes.post("/api/owner/agendamentos/:id/usar-credito", async (c) => {
+  if (!(await guard(c as never))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c as never);
+  const result = await usarCreditoNoAgendamento(tenant, Number(c.req.param("id")));
+  if (!result.ok) return c.json({ error: result.error }, 400);
+  return c.json({ ok: true, credito_origem: result.creditoOrigem });
 });
 
 ownerRoutes.post("/api/owner/agendamentos/:id/sinal-confirmado", async (c) => {
@@ -342,7 +427,7 @@ ownerRoutes.get("/api/owner/alunos/:id/pacotes", async (c) => {
   const tenant = tenantId(c);
   const rows = await query(
     `SELECT pa.*, p.nome as pacote_nome FROM pacotes_alunos pa
-     LEFT JOIN pacotes p ON p.id = pa.pacote_id
+     LEFT JOIN pacotes p ON p.id = pa.pacote_id AND p.tenant_id = pa.tenant_id
      WHERE pa.tenant_id = ? AND pa.aluno_id = ? ORDER BY pa.comprado_em DESC`,
     [tenant, Number(c.req.param("id"))],
   );

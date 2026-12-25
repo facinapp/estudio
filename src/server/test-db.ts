@@ -31,6 +31,17 @@ export function makeTestDb(): { db: Database; sqlite: DatabaseSync } {
     async exec(sql: string): Promise<void> {
       sqlite.exec(sql);
     },
+    // Mesmo efeito do batch do D1: transação única.
+    async batch(stmts: Array<{ sql: string; params?: unknown[] }>): Promise<void> {
+      sqlite.exec("BEGIN");
+      try {
+        for (const s of stmts) sqlite.prepare(s.sql).run(...((s.params ?? []) as never[]));
+        sqlite.exec("COMMIT");
+      } catch (err) {
+        sqlite.exec("ROLLBACK");
+        throw err;
+      }
+    },
   };
   return { db, sqlite };
 }

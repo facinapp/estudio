@@ -148,6 +148,25 @@ export function HojeView() {
                 </button>
               </p>
             )}
+            {b.credito_origem === "avulso" && b.total > 0 && (b.status === "agendado" || b.status === "confirmado") && (
+              <p class="item-meta">
+                <button
+                  type="button"
+                  class="link-btn"
+                  onClick={async () => {
+                    setErro("");
+                    try {
+                      await api("POST", `/api/owner/agendamentos/${b.id}/usar-credito`);
+                    } catch (e) {
+                      setErro((e as Error).message);
+                    }
+                    await carregar(data);
+                  }}
+                >
+                  Usar pacote ou assinatura do aluno
+                </button>
+              </p>
+            )}
             <RowActions>
               {b.status === "agendado" && (
                 <TouchButton style={{ flex: 1 }} onClick={() => mudarStatus(b.id, "confirmado")}>Confirmar</TouchButton>

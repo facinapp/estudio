@@ -24,6 +24,9 @@ interface Settings {
   assinatura_preco: number;
   assinatura_aulas_mes: number;
   assinatura_ativo: boolean;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   dias_semana: string[];
 }
 
@@ -57,6 +60,33 @@ export function SettingsView() {
   }
 
   useEffect(() => { carregar(); }, []);
+
+  const [pinAtual, setPinAtual] = useState("");
+  const [senhaPin, setSenhaPin] = useState("");
+  const [pinNovo, setPinNovo] = useState("");
+  const [msgPin, setMsgPin] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [salvandoPin, setSalvandoPin] = useState(false);
+
+  // PIN novo: 6 a 8 dígitos, com o PIN atual ou a senha da conta. A troca
+  // derruba os outros acessos; este aparelho recebe um token novo.
+  async function trocarPin() {
+    setMsgPin(null);
+    setSalvandoPin(true);
+    try {
+      const r = await api<{ token: string; tenant: string }>(
+        "POST", "/api/owner/pin", { pin_novo: pinNovo, pin_atual: pinAtual, senha: senhaPin }, { timeoutMs: 8_000 },
+      );
+      setToken(r.token, r.tenant);
+      setPinAtual("");
+      setSenhaPin("");
+      setPinNovo("");
+      setMsgPin({ kind: "ok", text: "PIN salvo. Os outros aparelhos precisam entrar de novo." });
+    } catch (e) {
+      setMsgPin({ kind: "error", text: (e as Error).message });
+    } finally {
+      setSalvandoPin(false);
+    }
+  }
 
   async function salvar() {
     if (!settings) return;
@@ -117,6 +147,9 @@ export function SettingsView() {
           />
           <p class="item-meta" style={{ marginTop: 6 }}>
             Link: /p/{slugEdit || "seu-estudio"} · /agendar?tenant={slugEdit || "seu-estudio"}
+          </p>
+          <p class="item-meta" style={{ marginTop: 4 }}>
+            O endereço pode ser trocado uma vez, antes do plano pago. Depois, só pelo suporte.
           </p>
         </div>
         <div style={{ marginTop: 12 }}>
@@ -237,6 +270,25 @@ export function SettingsView() {
             />
           </div>
         )}
+        <p style={{ margin: "12px 0 8px", color: "#57534C" }}>O sinal cai na chave Pix do estúdio. Sem chave, a agenda não mostra Pix.</p>
+        <label class="label" htmlFor="cfg-pix-chave">Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)</label>
+        <input
+          id="cfg-pix-chave" class="field" autoComplete="off" maxLength={77}
+          value={settings.pix_chave ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_chave: (e.target as HTMLInputElement).value })}
+        />
+        <label class="label" htmlFor="cfg-pix-nome" style={{ marginTop: 12 }}>Nome de quem recebe</label>
+        <input
+          id="cfg-pix-nome" class="field" maxLength={25}
+          value={settings.pix_nome ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_nome: (e.target as HTMLInputElement).value })}
+        />
+        <label class="label" htmlFor="cfg-pix-cidade" style={{ marginTop: 12 }}>Cidade</label>
+        <input
+          id="cfg-pix-cidade" class="field" maxLength={15}
+          value={settings.pix_cidade ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_cidade: (e.target as HTMLInputElement).value })}
+        />
       </Card>
 
       <h2 class="section-title">Assinatura do estúdio</h2>
@@ -279,6 +331,37 @@ export function SettingsView() {
       <TouchButton variant="primary" disabled={salvando} onClick={salvar}>
         {salvando ? "Salvando..." : "Salvar configurações"}
       </TouchButton>
+
+      <h2 class="section-title" style={{ marginTop: 24 }}>PIN do painel</h2>
+      <Card style={{ marginBottom: 16 }}>
+        {msgPin && <Banner kind={msgPin.kind}>{msgPin.text}</Banner>}
+        <p style={{ margin: "0 0 8px", color: "#57534C" }}>
+          Para criar ou trocar o PIN, confirme com o PIN atual ou com a senha da conta.
+        </p>
+        <label class="label" htmlFor="cfg-pin-atual">PIN atual (se já tem)</label>
+        <input
+          id="cfg-pin-atual" class="field" type="password" inputMode="numeric" autoComplete="current-password" maxLength={8}
+          value={pinAtual}
+          onInput={(e) => setPinAtual((e.target as HTMLInputElement).value.replace(/\D/g, "").slice(0, 8))}
+        />
+        <label class="label" htmlFor="cfg-pin-senha" style={{ marginTop: 12 }}>ou a senha da conta</label>
+        <input
+          id="cfg-pin-senha" class="field" type="password" autoComplete="current-password"
+          value={senhaPin}
+          onInput={(e) => setSenhaPin((e.target as HTMLInputElement).value)}
+        />
+        <label class="label" htmlFor="cfg-pin-novo" style={{ marginTop: 12 }}>PIN novo (6 a 8 dígitos)</label>
+        <input
+          id="cfg-pin-novo" class="field" type="password" inputMode="numeric" autoComplete="new-password" maxLength={8}
+          value={pinNovo}
+          onInput={(e) => setPinNovo((e.target as HTMLInputElement).value.replace(/\D/g, "").slice(0, 8))}
+        />
+        <div style={{ marginTop: 12 }}>
+          <TouchButton variant="secondary" disabled={salvandoPin || pinNovo.length < 6} onClick={trocarPin}>
+            {salvandoPin ? "Salvando..." : "Salvar PIN"}
+          </TouchButton>
+        </div>
+      </Card>
     </div>
   );
 }

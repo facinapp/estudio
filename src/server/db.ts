@@ -19,6 +19,8 @@ export interface Database {
   get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | null>;
   run(sql: string, params?: unknown[]): Promise<DbRunResult>;
   exec(sql: string): Promise<void>;
+  /** Várias instruções numa transação só: ou todas valem, ou nenhuma. */
+  batch?(stmts: Array<{ sql: string; params?: unknown[] }>): Promise<void>;
 }
 
 let current: Database | null = null;
@@ -44,6 +46,16 @@ export async function run(sql: string, params: unknown[] = []): Promise<DbRunRes
   return db().run(sql, params);
 }
 
+/**
+ * Roda as instruções numa transação só (D1 `batch`). Se o banco ligado não
+ * souber fazer transação, roda uma a uma.
+ */
+export async function batch(stmts: Array<{ sql: string; params?: unknown[] }>): Promise<void> {
+  const banco = db();
+  if (banco.batch) return banco.batch(stmts);
+  for (const s of stmts) await banco.run(s.sql, s.params ?? []);
+}
+
 /** Adaptador D1 (Cloudflare Workers). */
 export function d1Database(d1: D1Database): Database {
   return {
@@ -61,6 +73,9 @@ export function d1Database(d1: D1Database): Database {
     },
     async exec(sql: string): Promise<void> {
       await d1.exec(sql);
+    },
+    async batch(stmts: Array<{ sql: string; params?: unknown[] }>): Promise<void> {
+      await d1.batch(stmts.map((s) => d1.prepare(s.sql).bind(...(s.params ?? []))));
     },
   };
 }

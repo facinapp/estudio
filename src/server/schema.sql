@@ -17,10 +17,13 @@ CREATE TABLE IF NOT EXISTS _meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL DEFAULT ''
 );
+-- Todo estúdio tem linha aqui (a migração 006 cria a dos antigos). Um
+-- endereço que mudou fica reservado: slug_trocado_em = 'movido:<novo>'.
 CREATE TABLE IF NOT EXISTS tenants (
   tenant_id TEXT PRIMARY KEY,
   nome TEXT NOT NULL DEFAULT '',
   whatsapp TEXT NOT NULL DEFAULT '',
+  slug_trocado_em TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS tenant_contas (
@@ -57,6 +60,9 @@ CREATE TABLE IF NOT EXISTS configuracoes (
   assinatura_preco REAL NOT NULL DEFAULT 0,
   assinatura_aulas_mes INTEGER NOT NULL DEFAULT 0,
   assinatura_ativo INTEGER NOT NULL DEFAULT 0,
+  pix_chave TEXT NOT NULL DEFAULT '',
+  pix_nome TEXT NOT NULL DEFAULT '',
+  pix_cidade TEXT NOT NULL DEFAULT '',
   updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_configuracoes_tenant ON configuracoes(tenant_id);
@@ -267,4 +273,11 @@ CREATE TABLE IF NOT EXISTS uso_mensal (
   agendamento_id INTEGER NOT NULL DEFAULT 0,
   contado_em TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (tenant_id, mes, aluno_id)
+);
+-- Limite de tentativas de login, PIN e cadastro (core/limite.ts).
+CREATE TABLE IF NOT EXISTS tentativas_login (
+  chave TEXT PRIMARY KEY,
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  janela_inicio INTEGER NOT NULL DEFAULT 0,
+  bloqueado_ate INTEGER NOT NULL DEFAULT 0
 );

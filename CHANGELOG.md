@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Segurança antes da venda no thelinkpays: painel só com o token do próprio
+  estúdio (sem modo aberto nem Cloudflare Access), login Google conferido no
+  Google, limite de tentativas, PBKDF2, isolamento por tenant em todos os
+  JOINs, Pix e nome por estúdio, AGD-N atômico e troca de endereço uma vez
+  só. Migração `src/server/migrations/006-seguranca.sql`.
+- Removido o antigo "Studio OS" (Express + EJS + Docker), que o Worker não usava.
 - Plano do estúdio: grátis até 15 alunos ativos no mês (fuso de São Paulo),
   reservas ilimitadas, carência de 72 horas ao atingir o limite e, depois dela,
   pausa só de reservas de alunos novos. Plano pago sem limite, ativado

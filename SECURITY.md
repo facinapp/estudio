@@ -8,7 +8,7 @@ The latest tagged release is the only one that gets fixes. Self-hosted deploymen
 
 Please **don't** open a public issue for a security problem.
 
-Use GitHub's [private vulnerability reporting](https://github.com/Booyaka101/studio-os/security/advisories/new) instead. Expect a first response within a week.
+Use GitHub's private vulnerability reporting on this repository (Security › Report a vulnerability) instead. Expect a first response within a week.
 
 Please include what you found, how to reproduce it, and what an attacker gets out of it.
 

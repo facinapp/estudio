@@ -24,11 +24,12 @@ export type Env = {
     FACIN_PIX_NOME?: string;
     FACIN_PIX_CIDADE?: string;
     FACIN_WHATSAPP?: string;
-    FACIN_OWNER_PIN?: string;
-    FACIN_JWT_SECRET?: string;
-    CF_ACCESS_TEAM_DOMAIN?: string;
-    CF_ACCESS_AUD?: string;
+    /** Client ID do Google (login com Google). Sem ele, as rotas do Google respondem 503. */
+    GOOGLE_CLIENT_ID?: string;
+    /** Segredo do suporte: plano manual (/api/suporte/plano), PIN de um estúdio (/api/suporte/acesso) e o primeiro PIN do piloto. */
     FACIN_SUPORTE_TOKEN?: string;
+    THELINKPAYS_URL?: string;
+    THELINKPAYS_SECRET?: string;
   };
   Variables: {
     tenantId: string;
@@ -41,12 +42,11 @@ const ABERTO = [
   "/api/auth/cadastro",
   "/api/auth/google",
   "/api/auth/google/cadastro",
-  "/api/auth/access/token",
-  "/api/auth/access/cadastro",
   "/api/owner/login",
   "/api/owner/setup",
   "/api/owner/status",
   "/api/suporte/plano",
+  "/api/suporte/acesso",
 ];
 
 export function createApp(): Hono<Env> {
@@ -67,11 +67,10 @@ export function createApp(): Hono<Env> {
     await next();
   });
 
-  // Guarda do dono: TUDO em /api/* exige login do dono, EXCETO a agenda
-  // pública, o status e as entradas de login/cadastro. /api/owner/* usa
-  // requireOwnerStrict: Access JWT OU token do dono (conta/PIN). As
-  // demais rotas do dono usam requireOwner (modo piloto aberto até o
-  // PIN existir, quando o Access não está configurado). A landing, a
+  // Guarda do dono: TUDO em /api/* exige o token do dono do tenant do
+  // pedido, EXCETO a agenda pública, o status e as entradas de
+  // login/cadastro (e o suporte, que tem segredo próprio). Não há modo
+  // aberto: sem token válido, 401, mesmo sem PIN criado. A landing, a
   // /agendar, a /p/<slug> e a /privacidade NUNCA passam por aqui.
   app.use("/api/*", async (c, next) => {
     const path: string = c.req.path || "";
