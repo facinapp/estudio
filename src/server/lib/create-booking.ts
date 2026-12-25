@@ -6,13 +6,13 @@
  * existe). Verifica capacidade da aula: turma cheia -> lista de espera.
  * Resolve o pagamento da aula, nesta ordem: crédito de pacote válido ->
  * assinatura ativa com aulas no mês -> avulso (preço da aula). Sinal via
- * Pix conforme as configurações (sem FACIN_PIX_CHAVE, o agendamento segue
+ * Pix na chave do próprio estúdio (Ajustes). Sem chave, o agendamento segue
  * com sinal_status=isento).
  */
 import { get, query, run } from "../db.ts";
 import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR, minutesToTime } from "../../shared/format.ts";
 import { nextBookingIdentifier } from "./identifiers.ts";
-import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts";
+import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja, type Settings } from "./settings.ts";
 import { vagasOcupadas } from "./bookings.ts";
 import { calcularSinal, mesDe } from "./retencao.ts";
 import { buildPixPayload } from "../core/pix.ts";
@@ -195,13 +195,12 @@ export async function createBooking(
   }
 
   const sinalValor = total > 0 ? calcularSinal(settings.sinal_tipo, settings.sinal_valor, total) : 0;
-  const pixChave = typeof env.FACIN_PIX_CHAVE === "string" ? env.FACIN_PIX_CHAVE : "";
-  const pixNome = typeof env.FACIN_PIX_NOME === "string" ? env.FACIN_PIX_NOME : "";
-  const pixCidade = typeof env.FACIN_PIX_CIDADE === "string" ? env.FACIN_PIX_CIDADE : "";
+  // Pix do próprio estúdio; o FACIN_PIX_* do Worker só vale no piloto.
+  const pix = pixDaLoja(settings, tenant, env, nomeDaLoja(tenant, settings, env));
   let sinalPix = "";
   let pixPayload = "";
-  if (sinalValor > 0 && pixChave && pixNome && pixCidade) {
-    pixPayload = buildPixPayload({ chave: pixChave, nome: pixNome, cidade: pixCidade, valor: sinalValor });
+  if (sinalValor > 0 && pix) {
+    pixPayload = buildPixPayload({ chave: pix.chave, nome: pix.nome, cidade: pix.cidade, valor: sinalValor });
     sinalPix = pixPayload;
   }
   const sinalStatus = sinalValor <= 0 ? "isento" : pixPayload ? "pendente" : "isento";

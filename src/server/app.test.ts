@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono } from "./test-helpers.ts";
 
 function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -22,11 +23,11 @@ function nextSunday(): string {
 }
 
 function setup(envExtra: Record<string, unknown> = {}) {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   const app = createApp();
   const env = { DB: db as never, ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) } }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
@@ -220,28 +221,17 @@ test("API: privacidade e health respondem", async () => {
   assert.equal(priv.res.status, 200);
 });
 
-// ── Guarda do dono (Cloudflare Access) ─────────────────────────────
+// ── Guarda do dono ─────────────────────────────────────────────────
 
-test("guarda: com AUD placeholder, /api/owner/* segue em modo piloto aberto", async () => {
-  const { req } = setup({
-    CF_ACCESS_TEAM_DOMAIN: "facin.cloudflareaccess.com",
-    CF_ACCESS_AUD: "PREENCHER_APOS_ACCESS",
-  });
-  const resumo = await req("/api/owner/resumo");
-  assert.equal(resumo.res.status, 200);
-  const pub = await req("/api/public/aulas");
-  assert.equal(pub.res.status, 200);
-});
-
-test("guarda: com Access configurado, /api/owner/* sem JWT é 401; rotas públicas seguem 200", async () => {
-  const { req } = setup({
-    CF_ACCESS_TEAM_DOMAIN: "facin.cloudflareaccess.com",
-    CF_ACCESS_AUD: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
-  });
-  const resumo = await req("/api/owner/resumo");
+test("guarda: sem token, /api/owner/* é 401 mesmo sem PIN criado; rotas públicas seguem 200", async () => {
+  const { req } = setup();
+  const semToken = { authorization: "" };
+  const resumo = await req("/api/owner/resumo", undefined, semToken);
   assert.equal(resumo.res.status, 401);
-  const caixa = await req("/api/owner/caixa");
+  const caixa = await req("/api/owner/caixa", undefined, semToken);
   assert.equal(caixa.res.status, 401);
+  const ajustes = await req("/api/settings", undefined, semToken);
+  assert.equal(ajustes.res.status, 401);
   const pub = await req("/api/public/aulas");
   assert.equal(pub.res.status, 200);
   assert.equal(pub.body.aulas.length, 8);
@@ -249,7 +239,7 @@ test("guarda: com Access configurado, /api/owner/* sem JWT é 401; rotas públic
   assert.equal(health.res.status, 200);
 });
 
-test("guarda: sem Access configurado, rotas do dono seguem em modo piloto aberto", async () => {
+test("guarda: com o token do dono, as rotas do dono respondem 200", async () => {
   const { req } = setup();
   const resumo = await req("/api/owner/resumo");
   assert.equal(resumo.res.status, 200);

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono } from "./test-helpers.ts";
 import { bindDatabase } from "./db.ts";
 import {
   mesSaoPaulo, registrarReservaConfirmada, usoDoMes, podeCriarReserva, definirPlano,
@@ -27,7 +28,7 @@ function setup(extraEnv: Record<string, unknown> = { FACIN_SUPORTE_TOKEN: SUPORT
   const app = createApp();
   const env = { DB: db as never, ...extraEnv };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) } }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };

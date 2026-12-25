@@ -24,6 +24,9 @@ interface Settings {
   assinatura_preco: number;
   assinatura_aulas_mes: number;
   assinatura_ativo: boolean;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   dias_semana: string[];
 }
 
@@ -117,6 +120,9 @@ export function SettingsView() {
           />
           <p class="item-meta" style={{ marginTop: 6 }}>
             Link: /p/{slugEdit || "seu-estudio"} · /agendar?tenant={slugEdit || "seu-estudio"}
+          </p>
+          <p class="item-meta" style={{ marginTop: 4 }}>
+            O endereço pode ser trocado uma vez, antes do plano pago. Depois, só pelo suporte.
           </p>
         </div>
         <div style={{ marginTop: 12 }}>
@@ -237,6 +243,25 @@ export function SettingsView() {
             />
           </div>
         )}
+        <p style={{ margin: "12px 0 8px", color: "#57534C" }}>O sinal cai na chave Pix do estúdio. Sem chave, a agenda não mostra Pix.</p>
+        <label class="label" htmlFor="cfg-pix-chave">Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)</label>
+        <input
+          id="cfg-pix-chave" class="field" autoComplete="off" maxLength={77}
+          value={settings.pix_chave ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_chave: (e.target as HTMLInputElement).value })}
+        />
+        <label class="label" htmlFor="cfg-pix-nome" style={{ marginTop: 12 }}>Nome de quem recebe</label>
+        <input
+          id="cfg-pix-nome" class="field" maxLength={25}
+          value={settings.pix_nome ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_nome: (e.target as HTMLInputElement).value })}
+        />
+        <label class="label" htmlFor="cfg-pix-cidade" style={{ marginTop: 12 }}>Cidade</label>
+        <input
+          id="cfg-pix-cidade" class="field" maxLength={15}
+          value={settings.pix_cidade ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_cidade: (e.target as HTMLInputElement).value })}
+        />
       </Card>
 
       <h2 class="section-title">Assinatura do estúdio</h2>

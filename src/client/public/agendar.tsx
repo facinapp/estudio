@@ -223,7 +223,7 @@ export function Agendar() {
             <p style={{ marginTop: 12, color: "#57534C" }}>Nenhum agendamento encontrado.</p>
           )}
           {meus.map((m) => (
-            <div key={m.id} style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #D4CEC2" }}>
+            <div key={m.identifier} style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #D4CEC2" }}>
               <p style={{ margin: 0, fontWeight: 600 }}>{m.identifier} · {m.aula_name}</p>
               <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
                 {formatDateInput(m.scheduled_date)} às {m.start_time} · {m.status}
