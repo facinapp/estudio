@@ -70,7 +70,7 @@ test("API: agendamento público cria AGD-N com termo e código", async () => {
   assert.equal(body.sinal_valor, 0);
   assert.equal(body.pix_payload, "");
   assert.equal(body.credito_origem, "avulso");
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888");
+  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=AGD-1");
   assert.equal(meus.body.agendamentos.length, 1);
   assert.equal(meus.body.agendamentos[0].identifier, "AGD-1");
 });

@@ -7,7 +7,8 @@
  *   - POST /api/auth/login: e-mail + senha -> token + tenant.
  *   - POST /api/auth/google: id_token do Google (GIS), conferido no Google
  *     (core/google.ts: assinatura, aud, iss, exp, e-mail verificado) ->
- *     conta por google_sub ou e-mail, cria o tenant quando é a primeira vez.
+ *     conta só por google_sub; e-mail que já tem conta sem esse Google dá
+ *     409 (entre com a senha). Cria o tenant quando é a primeira vez.
  *     Sem GOOGLE_CLIENT_ID, 503.
  *   - POST /api/auth/slug: troca o endereço do tenant uma vez só, antes do
  *     plano pago, movendo TODAS as tabelas do tenant.
@@ -16,24 +17,29 @@
  * /api/auth/tenants, que criava estúdio para qualquer e-mail e devolvia o
  * tenant de uma conta existente.
  *
- * Limites (core/limite.ts): login com 5 erros por e-mail ou 20 por IP em
- * 15 min bloqueia; cadastro (e-mail ou Google) no máximo 5 por IP por hora.
+ * Limites (core/limite.ts, `tentar`, que conta antes de conferir): login
+ * com 5 tentativas por e-mail ou 20 por IP em 15 min bloqueia, e cada
+ * bloqueio seguido dobra; cadastro (e-mail ou Google) no máximo 5 por IP
+ * por hora.
  *
  * O token é SEMPRE um JWT HMAC assinado com o jwt_secret da linha
- * owner_auth do tenant. Cadastro e login criam essa linha (pin_hash
- * vazio) quando ela ainda não existe. Não há segredo derivado do e-mail.
+ * owner_auth do tenant. O cadastro só cria estúdio num endereço livre em
+ * todas as tabelas (lib/endereco.ts), então nunca recebe o segredo de um
+ * estúdio que já existe. Não há segredo derivado do e-mail.
  */
 import { Hono } from "hono";
-import { get, run } from "../db.ts";
+import { batch, get, run } from "../db.ts";
 import { tenantId, slugifyTenant, isValidTenantSlug } from "../lib/tenancy.ts";
 import { signOwnerToken, hashPin, verifyPin, hashLegado } from "../core/cripto.ts";
 import { verificarIdTokenGoogle } from "../core/google.ts";
 import {
-  LIMITE_CONTA, LIMITE_IP, LIMITE_CADASTRO, ipDoPedido, segundosBloqueado,
-  registrarTentativa, limparTentativas, mensagemBloqueio,
+  LIMITE_CONTA, LIMITE_IP, LIMITE_CADASTRO, ipDoPedido, tentar, devolverTentativa,
+  limparTentativas, mensagemBloqueio,
 } from "../core/limite.ts";
 import { ensureOwnerAuthRow, requireOwner } from "../lib/auth.ts";
 import { getPlano } from "../lib/plano.ts";
+import { planoThelinkpays, thelinkpaysLigado } from "../lib/thelinkpays.ts";
+import { TABELAS_DO_TENANT, PREFIXO_MOVIDO, situacaoDoEndereco } from "../lib/endereco.ts";
 import { seedTenant } from "../seed.ts";
 import { getSettings, saveSettings, defaultSettings, nomeDaLoja } from "../lib/settings.ts";
 
@@ -46,29 +52,28 @@ async function issueToken(tenant: string): Promise<string> {
   return signOwnerToken(secret, tenant, 24 * 60 * 60);
 }
 
-async function findOrCreateTenantForEmail(
+/**
+ * Cria um estúdio NOVO para o e-mail. O endereço sai do nome do estúdio; se
+ * ele já estiver em uso em qualquer tabela (inclusive estúdio antigo sem
+ * linha em `tenants`), vira `<nome>-2`, `<nome>-3`... Nunca reaproveita a
+ * linha `owner_auth` (nem o segredo do token) de outro estúdio.
+ */
+async function criarEstudioParaEmail(
   email: string, nomeEstudio: string, googleSub?: string,
-): Promise<{ tenant: string; created: boolean }> {
-  const existing = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE email = ?", [email],
-  ).catch(() => null);
-  if (existing?.tenant_id) {
-    if (googleSub) {
-      await run(
-        "UPDATE tenant_contas SET google_sub = ? WHERE email = ? AND (google_sub = '' OR google_sub IS NULL)", [googleSub, email],
-      );
-    }
-    await ensureOwnerAuthRow(existing.tenant_id);
-    return { tenant: existing.tenant_id, created: false };
-  }
+): Promise<string> {
   let slug = slugifyTenant(nomeEstudio) || slugifyTenant(email.split("@")[0]);
   if (!isValidTenantSlug(slug)) slug = `estudio-${Date.now().toString(36)}`;
   let candidate = slug;
   let n = 2;
-  while (await get<{ tenant_id: string }>("SELECT tenant_id FROM tenants WHERE tenant_id = ?", [candidate]).catch(() => null)) {
+  for (;;) {
+    if ((await situacaoDoEndereco(candidate)) === "livre") {
+      // INSERT OR IGNORE: dois cadastros ao mesmo tempo com o mesmo nome não
+      // ficam com o mesmo endereço; quem perde tenta o próximo.
+      const res = await run("INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')", [candidate, nomeEstudio]);
+      if (res.changes) break;
+    }
     candidate = `${slug}-${n++}`;
   }
-  await run("INSERT INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')", [candidate, nomeEstudio]);
   await run(
     "INSERT INTO tenant_contas (tenant_id, email, nome, senha_hash, google_sub) VALUES (?, ?, ?, '', ?)",
     [candidate, email, nomeEstudio, googleSub ?? ""],
@@ -78,12 +83,14 @@ async function findOrCreateTenantForEmail(
   const settings = defaultSettings();
   settings.nome = nomeEstudio;
   await saveSettings(candidate, settings);
-  return { tenant: candidate, created: true };
+  return candidate;
 }
 
 authRoutes.post("/api/auth/cadastro", async (c) => {
+  // Conta a tentativa antes de tudo (numa instrução só): rajada em paralelo
+  // não passa do limite. Erro de digitação no formulário devolve a tentativa.
   const chaveIp = `comecar:${ipDoPedido(c)}`;
-  const espera = await segundosBloqueado([chaveIp]);
+  const espera = await tentar([[chaveIp, LIMITE_CADASTRO]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const body = await c.req.json().catch(() => null) as {
     email?: string; senha?: string; nome?: string; nome_estudio?: string;
@@ -91,17 +98,21 @@ authRoutes.post("/api/auth/cadastro", async (c) => {
   const email = String(body?.email ?? "").trim().toLowerCase();
   const senha = String(body?.senha ?? "");
   const nomeEstudio = String(body?.nome_estudio ?? body?.nome ?? "").trim();
-  if (!EMAIL_RE.test(email)) return c.json({ error: "E-mail inválido." }, 400);
-  if (senha.length < 6) return c.json({ error: "A senha precisa de pelo menos 6 caracteres." }, 400);
-  if (nomeEstudio.length < 2) return c.json({ error: "Informe o nome do estúdio." }, 400);
+  let invalido = "";
+  if (!EMAIL_RE.test(email)) invalido = "E-mail inválido.";
+  else if (senha.length < 6) invalido = "A senha precisa de pelo menos 6 caracteres.";
+  else if (nomeEstudio.length < 2) invalido = "Informe o nome do estúdio.";
+  if (invalido) {
+    await devolverTentativa(chaveIp);
+    return c.json({ error: invalido }, 400);
+  }
   const dupe = await get<{ email: string }>(
     "SELECT email FROM tenant_contas WHERE email = ?", [email],
-  ).catch(() => null);
+  );
   if (dupe) return c.json({ error: "Este e-mail já tem conta." }, 409);
-  const { tenant } = await findOrCreateTenantForEmail(email, nomeEstudio);
   const senhaHash = await hashPin(senha);
+  const tenant = await criarEstudioParaEmail(email, nomeEstudio);
   await run("UPDATE tenant_contas SET senha_hash = ? WHERE email = ?", [senhaHash, email]);
-  await registrarTentativa(chaveIp, LIMITE_CADASTRO);
   const token = await issueToken(tenant);
   return c.json({ ok: true, token, tenant }, 201);
 });
@@ -111,18 +122,17 @@ authRoutes.post("/api/auth/login", async (c) => {
   const email = String(body?.email ?? "").trim().toLowerCase();
   const senha = String(body?.senha ?? "");
   if (!EMAIL_RE.test(email) || !senha) return c.json({ error: "E-mail ou senha inválidos." }, 400);
-  const chaves = [`senha:${email}`, `ip:${ipDoPedido(c)}`];
-  const espera = await segundosBloqueado(chaves);
+  // Conta ANTES de conferir: 30 senhas em paralelo não passam do limite.
+  const chaveConta = `senha:${email}`;
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const conta = await get<{ tenant_id: string; senha_hash: string }>(
     "SELECT tenant_id, senha_hash FROM tenant_contas WHERE email = ?", [email],
-  ).catch(() => null);
+  );
   if (!conta || !conta.senha_hash || !(await verifyPin(senha, conta.senha_hash))) {
-    await registrarTentativa(chaves[0], LIMITE_CONTA);
-    await registrarTentativa(chaves[1], LIMITE_IP);
     return c.json({ error: "E-mail ou senha incorretos." }, 401);
   }
-  await limparTentativas(chaves[0]);
+  await limparTentativas(chaveConta);
   if (hashLegado(conta.senha_hash)) {
     await run("UPDATE tenant_contas SET senha_hash = ? WHERE email = ?", [await hashPin(senha), email]);
   }
@@ -139,38 +149,48 @@ authRoutes.post("/api/auth/google", async (c) => {
   const claims = await verificarIdTokenGoogle(clientId, String(body?.id_token ?? ""));
   if (claims) claims.email = claims.email.toLowerCase();
   if (!claims) return c.json({ error: "Não consegui confirmar sua conta Google — tente de novo." }, 401);
-  const conta = await get<{ tenant_id: string; email: string }>(
-    "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ? OR email = ?", [claims.sub, claims.email],
-  ).catch(() => null);
+  // Entra só a conta ligada a ESTE Google (google_sub). O e-mail sozinho não
+  // basta: o cadastro não confirma e-mail, então qualquer um pode ter criado
+  // uma conta com o e-mail de outra pessoa e esperar ela entrar pelo Google.
+  const conta = await get<{ tenant_id: string }>(
+    "SELECT tenant_id FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
+  );
   if (conta) {
-    await run("UPDATE tenant_contas SET google_sub = ? WHERE email = ? AND (google_sub = '' OR google_sub IS NULL)", [claims.sub, conta.email]);
     const token = await issueToken(conta.tenant_id);
     return c.json({ ok: true, token, tenant: conta.tenant_id });
   }
+  const porEmail = await get<{ tenant_id: string }>(
+    "SELECT tenant_id FROM tenant_contas WHERE email = ?", [claims.email],
+  );
+  if (porEmail) {
+    return c.json({ error: "Este e-mail já tem conta com senha. Entre com e-mail e senha." }, 409);
+  }
   // Primeira entrada pelo Google cria o estúdio: conta como cadastro.
   const chaveIp = `comecar:${ipDoPedido(c)}`;
-  const espera = await segundosBloqueado([chaveIp]);
+  const espera = await tentar([[chaveIp, LIMITE_CADASTRO]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const nomeEstudio = String(body?.nome_estudio ?? claims.nome ?? "").trim() || "Meu estúdio";
-  const { tenant, created } = await findOrCreateTenantForEmail(claims.email, nomeEstudio, claims.sub);
-  await registrarTentativa(chaveIp, LIMITE_CADASTRO);
+  const tenant = await criarEstudioParaEmail(claims.email, nomeEstudio, claims.sub);
   const token = await issueToken(tenant);
-  return c.json({ ok: true, token, tenant, created }, created ? 201 : 200);
+  return c.json({ ok: true, token, tenant, created: true }, 201);
 });
 
 /**
  * Troca o endereço (slug) do estúdio. Uma vez só, e antes do plano pago:
  * depois disso o endereço já está em cartão, anúncio e na conta do
  * thelinkpays (que é o tenant_id), e quem troca é o suporte. Move TODAS as
- * tabelas do tenant, inclusive plano, uso do mês e configurações.
+ * tabelas do tenant, inclusive plano, uso do mês e configurações, numa
+ * transação só.
+ *
+ * O endereço novo tem de estar livre em TODAS as tabelas: um estúdio antigo
+ * sem linha em `tenants` continua sendo de alguém, e a troca nunca apaga
+ * nem funde dados dele (409). A única linha apagada é a de plano grátis que
+ * a vitrine cria sozinha para um endereço sem estúdio.
+ *
+ * O endereço antigo fica reservado (linha em `tenants` sem dono, marcada
+ * `movido:<novo>`): ninguém se cadastra com ele para receber os alunos do
+ * link antigo, nem herda a conta do thelinkpays.
  */
-const TABELAS_DO_TENANT = [
-  "tenant_contas", "owner_auth", "configuracoes", "professores", "folgas_professor",
-  "aulas", "alunos", "produtos", "pacotes", "pacotes_alunos", "assinaturas",
-  "assinatura_pagamentos", "agendamentos", "agendamento_produtos", "lembretes_fila",
-  "mensagens_agendadas", "mensagem_envios", "tenant_plano", "uso_mensal",
-];
-
 authRoutes.post("/api/auth/slug", async (c) => {
   const owner = await requireOwner(c as never);
   if (!owner) return c.json({ error: "Login necessário." }, 401);
@@ -181,25 +201,45 @@ authRoutes.post("/api/auth/slug", async (c) => {
   if (slug === tenant) return c.json({ error: "Este já é o endereço do estúdio." }, 400);
   const atual = await get<{ slug_trocado_em: string }>(
     "SELECT slug_trocado_em FROM tenants WHERE tenant_id = ?", [tenant],
-  ).catch(() => null);
+  );
   if (!atual || atual.slug_trocado_em) {
     return c.json({ error: "O endereço já foi trocado uma vez. Para trocar de novo, fale com o suporte." }, 403);
+  }
+  // O plano local só vira pago quando o dono abre a tela do plano. Antes de
+  // trocar, pergunta ao thelinkpays: quem acabou de pagar não troca, e sem
+  // resposta não dá para saber.
+  if (thelinkpaysLigado()) {
+    const remoto = await planoThelinkpays(tenant);
+    if (!remoto) return c.json({ error: "Não consegui conferir o plano agora. Tente de novo em alguns minutos." }, 503);
+    if (remoto.plan === "paid") {
+      return c.json({ error: "Com o plano pago ativo, a troca de endereço é feita pelo suporte." }, 403);
+    }
   }
   if ((await getPlano(tenant)).plano === "pago") {
     return c.json({ error: "Com o plano pago ativo, a troca de endereço é feita pelo suporte." }, 403);
   }
-  const taken = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenants WHERE tenant_id = ?", [slug],
-  ).catch(() => null);
-  if (taken) return c.json({ error: "Este endereço já está em uso." }, 409);
-  // Linhas soltas do endereço novo (ex.: plano lido por uma visita à
-  // vitrine com ?tenant=) bateriam na chave primária no meio da troca.
-  for (const table of ["tenant_plano", "uso_mensal", "configuracoes", "owner_auth"]) {
-    await run(`DELETE FROM ${table} WHERE tenant_id = ?`, [slug]);
+  const situacao = await situacaoDoEndereco(slug);
+  if (situacao === "ocupado") return c.json({ error: "Este endereço já está em uso." }, 409);
+  const passos: Array<{ sql: string; params: unknown[] }> = [];
+  if (situacao === "solto") {
+    passos.push({ sql: "DELETE FROM tenant_plano WHERE tenant_id = ? AND plano <> 'pago'", params: [slug] });
   }
-  await run("UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?", [slug, tenant]);
+  passos.push({
+    sql: "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?",
+    params: [slug, tenant],
+  });
   for (const table of TABELAS_DO_TENANT) {
-    await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]);
+    passos.push({ sql: `UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, params: [slug, tenant] });
+  }
+  passos.push({
+    sql: "INSERT INTO tenants (tenant_id, nome, whatsapp, slug_trocado_em) VALUES (?, '', '', ?)",
+    params: [tenant, `${PREFIXO_MOVIDO}${slug}`],
+  });
+  try {
+    await batch(passos);
+  } catch {
+    // Outro estúdio pegou o endereço no mesmo instante: nada foi mudado.
+    return c.json({ error: "Este endereço já está em uso." }, 409);
   }
   const token = await issueToken(slug);
   return c.json({ ok: true, tenant: slug, token });

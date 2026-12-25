@@ -37,6 +37,9 @@ function setup(extraEnv: Record<string, unknown> = { FACIN_SUPORTE_TOKEN: SUPORT
 
 type Req = ReturnType<typeof setup>["req"];
 
+// Cada reserva vem de um IP diferente: o limite da agenda pública (10 por
+// hora por IP) tem teste próprio em seguranca.test.ts.
+let ipN = 0;
 async function reservar(req: Req, telefone: string, hora = "08:00", tenantQS = "") {
   return req(`/api/public/agendamentos${tenantQS}`, {
     method: "POST",
@@ -44,7 +47,7 @@ async function reservar(req: Req, telefone: string, hora = "08:00", tenantQS = "
       nome: `Aluno ${telefone.slice(-4)}`, telefone, aula_id: 1, professor_id: 1,
       data: nextWorkday(), hora, termo_aceito: true,
     }),
-  });
+  }, { "cf-connecting-ip": `203.0.113.${(ipN++ % 250) + 1}` });
 }
 
 async function confirmar(req: Req, id: number) {

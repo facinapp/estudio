@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS _meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL DEFAULT ''
 );
+-- Todo estúdio tem linha aqui (a migração 006 cria a dos antigos). Um
+-- endereço que mudou fica reservado: slug_trocado_em = 'movido:<novo>'.
 CREATE TABLE IF NOT EXISTS tenants (
   tenant_id TEXT PRIMARY KEY,
   nome TEXT NOT NULL DEFAULT '',

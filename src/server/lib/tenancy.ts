@@ -76,6 +76,12 @@ export function slugifyTenant(nome: string): string {
   return slug;
 }
 
+/** Endereços que um estúdio não pode ter: confundem com páginas e rotas do app. */
+const SLUGS_RESERVADOS = new Set([
+  "default", "api", "admin", "app", "www", "p", "agendar", "painel", "login", "entrar",
+  "cadastro", "comecar", "privacidade", "suporte", "facin", "assets", "static", "plano",
+]);
+
 export function isValidTenantSlug(slug: string): boolean {
-  return TENANT_RE.test(slug ?? "") && slug !== "default";
+  return TENANT_RE.test(slug ?? "") && !SLUGS_RESERVADOS.has(slug);
 }

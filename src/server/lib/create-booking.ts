@@ -4,8 +4,9 @@
  * Valida: nome, telefone com DDD, aula, professor, data e hora, termo de
  * responsabilidade aceito. Resolve o aluno pelo telefone (cria quando não
  * existe). Verifica capacidade da aula: turma cheia -> lista de espera.
- * Resolve o pagamento da aula, nesta ordem: crédito de pacote válido ->
- * assinatura ativa com aulas no mês -> avulso (preço da aula). Sinal via
+ * Resolve o pagamento da aula (só no painel; a agenda pública entra
+ * avulsa), nesta ordem: crédito de pacote válido -> assinatura ativa com
+ * aulas no mês -> avulso (preço da aula). Sinal via
  * Pix na chave do próprio estúdio (Ajustes). Sem chave, o agendamento segue
  * com sinal_status=isento).
  */
@@ -30,6 +31,13 @@ export interface CreateBookingInput {
   observacoes?: string;
   termoAceito: boolean;
   origem?: string;
+  /**
+   * Pedido da agenda pública (sem login). Quem sabe o telefone de um aluno
+   * não pode falar por ele: a reserva pública não muda o nome do aluno que
+   * já existe e não gasta pacote nem assinatura sozinha (entra avulsa; o
+   * dono aplica o crédito no painel, em "Usar pacote/assinatura").
+   */
+  publico?: boolean;
 }
 
 export interface CreateBookingResult {
@@ -168,7 +176,7 @@ export async function createBooking(
       [tenant, nome, (input.email ?? "").trim(), telefone],
     );
     aluno = { id: Number(res.lastInsertRowid), name: nome, assinante: 0 };
-  } else if (aluno.name !== nome) {
+  } else if (aluno.name !== nome && !input.publico) {
     await run("UPDATE alunos SET name = ? WHERE id = ? AND tenant_id = ?", [nome, aluno.id, tenant]);
   }
 
@@ -180,7 +188,7 @@ export async function createBooking(
   let creditoOrigem = "avulso";
   let total = aula.price;
   let pacoteUsado: { id: number; creditos_restantes: number } | null = null;
-  if (!listaEspera) {
+  if (!listaEspera && !input.publico) {
     pacoteUsado = await pacoteComCredito(tenant, aluno.id, hojeISO);
     if (pacoteUsado) {
       creditoOrigem = "pacote";
@@ -233,6 +241,42 @@ export async function createBooking(
     sinalPix,
     pixPayload,
   };
+}
+
+/**
+ * Painel: paga um agendamento avulso com o pacote ou a assinatura do aluno
+ * (as reservas da agenda pública entram avulsas). Some o sinal.
+ */
+export async function usarCreditoNoAgendamento(
+  tenant: string, bookingId: number, now: Date = new Date(),
+): Promise<{ ok: boolean; error?: string; creditoOrigem?: string }> {
+  const booking = await get<{ id: number; aluno_id: number; status: string; credito_origem: string; scheduled_date: string }>(
+    "SELECT id, aluno_id, status, credito_origem, scheduled_date FROM agendamentos WHERE id = ? AND tenant_id = ?",
+    [bookingId, tenant],
+  );
+  if (!booking) return { ok: false, error: "Agendamento não encontrado." };
+  if (booking.status !== "agendado" && booking.status !== "confirmado") {
+    return { ok: false, error: "Só dá para usar crédito em aula agendada ou confirmada." };
+  }
+  if (booking.credito_origem !== "avulso") return { ok: false, error: "Esta aula já foi paga com crédito." };
+  const hojeISO = now.toISOString().slice(0, 10);
+  let origem = "";
+  const pacote = await pacoteComCredito(tenant, booking.aluno_id, hojeISO);
+  if (pacote) {
+    const res = await run(
+      "UPDATE pacotes_alunos SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
+      [pacote.id, tenant],
+    );
+    if (res.changes) origem = "pacote";
+  }
+  if (!origem && (await assinaturaComAulas(tenant, booking.aluno_id, mesDe(booking.scheduled_date)))) origem = "assinatura";
+  if (!origem) return { ok: false, error: "O aluno não tem pacote nem assinatura com aula disponível." };
+  await run(
+    `UPDATE agendamentos SET credito_origem = ?, total = 0, sinal_valor = 0, sinal_status = 'isento', sinal_pix = '',
+       updated_at = datetime('now') WHERE id = ? AND tenant_id = ?`,
+    [origem, bookingId, tenant],
+  );
+  return { ok: true, creditoOrigem: origem };
 }
 
 /** Cancela um agendamento e devolve o crédito (pacote ou assinatura). */
