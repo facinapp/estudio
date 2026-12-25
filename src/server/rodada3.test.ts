@@ -83,6 +83,19 @@ test("r3 google: a dona verdadeira, com o mesmo e-mail da conta, entra pelo goog
   assert.equal(r.body.tenant, dona.tenant);
 });
 
+test("r3 google: conta só Google com o google_sub limpo (passo 7 do roteiro) volta a entrar e liga de novo", async (t) => {
+  const { req, sqlite } = setup({ GOOGLE_CLIENT_ID: "cliente" });
+  googleResponde(t, { email: "dona.google@gmail.com", sub: "sub-dona-google", name: "Estúdio Só Google" });
+  const criado = await req("POST", "/api/auth/google", { id_token: "t1" }, { "cf-connecting-ip": "198.51.102.1" });
+  assert.equal(criado.status, 201, JSON.stringify(criado.body));
+  sqlite.prepare("UPDATE tenant_contas SET google_sub = ''").run();
+  const volta = await req("POST", "/api/auth/google", { id_token: "t2" });
+  assert.equal(volta.status, 200, JSON.stringify(volta.body));
+  assert.equal(volta.body.tenant, criado.body.tenant);
+  const row = sqlite.prepare("SELECT google_sub FROM tenant_contas WHERE email = 'dona.google@gmail.com'").get() as { google_sub: string };
+  assert.equal(row.google_sub, "sub-dona-google");
+});
+
 /* ---------- 2. PIN novo de 6 a 8 dígitos; troca pede o atual ---------- */
 
 test("r3 PIN: criar pelo token pede 6 a 8 dígitos e a senha da conta", async () => {

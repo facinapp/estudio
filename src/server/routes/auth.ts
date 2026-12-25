@@ -167,9 +167,22 @@ authRoutes.post("/api/auth/google", async (c) => {
     const token = await issueToken(conta.tenant_id);
     return c.json({ ok: true, token, tenant: conta.tenant_id });
   }
-  const porEmail = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE email = ?", [claims.email],
+  const porEmail = await get<{ tenant_id: string; senha_hash: string; google_sub: string | null }>(
+    "SELECT tenant_id, senha_hash, google_sub FROM tenant_contas WHERE email = ?", [claims.email],
   );
+  // Conta só Google (sem senha) cujo google_sub foi limpo depois do deploy
+  // (roteiro de produção): o Google confirmou este e-mail, liga de novo.
+  // Conta com senha nunca liga por aqui (pré-cadastro com e-mail alheio).
+  if (porEmail && !porEmail.senha_hash && !porEmail.google_sub) {
+    const ligou = await run(
+      "UPDATE tenant_contas SET google_sub = ? WHERE email = ? AND senha_hash = '' AND COALESCE(google_sub, '') = ''",
+      [claims.sub, claims.email],
+    );
+    if (ligou.changes) {
+      const token = await issueToken(porEmail.tenant_id);
+      return c.json({ ok: true, token, tenant: porEmail.tenant_id });
+    }
+  }
   if (porEmail) {
     return c.json({ error: "Este e-mail já tem conta com senha. Entre com e-mail e senha." }, 409);
   }
